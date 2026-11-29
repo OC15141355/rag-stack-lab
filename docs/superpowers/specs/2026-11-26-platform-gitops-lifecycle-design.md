@@ -273,3 +273,17 @@ annotation, no authSecret in air gap, profile IDs (DA M1-M3).
 Backlog (open questions §14): GitLab tier (DA I13), mirror signing (DA I14), key custody (DA M6).
 Phantoms: none; every checked claim reproduced (no `--enable-helm` on `kubectl apply`; two generators in this repo;
 `authSecret` in lab manifests; revision annotation reaches the pod template).
+
+## 16. Template review triage (PR #44)
+
+Code review (Sonnet) of the built template: no Critical, 13 Important, all fixed in fix round 1 with a failing fixture
+for each new or changed check: (1) secrets were never deployed (now: CI decrypts per env; Argo app via the SOPS plugin);
+(2) the weights verify Job ran before transfer (now a separate manual step, fail-fast wait); (3) the air-gap egress
+check passed a rule with no destination (now rejected; re-tried by hand against the fixed check, rejected); (4) YAML
+anchors coupled environments in the catalogue (removed; aliases rejected); (5) evidence records were not bound to the
+rendered output (now `service_hash` recomputed on promotion; pass needs failed = 0); (6) retire/delete undefined (now a
+tested prune job; weights only with an explicit flag); (7) Namespaces and CRDs unprotected from cascading deletes;
+(8) tests lived outside the template (now shipped inside it); (9) the README over-claimed drift coverage; (10) old
+smoke Jobs reported as orphans; (11) the drift job pulled Secret data; (12) no gate for the weights-verified init
+container; (13) Argo ordering with manual children (documented; UNVERIFIED on a live Argo).
+

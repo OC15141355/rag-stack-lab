@@ -1,9 +1,10 @@
 # Platform briefing: summary and understanding
 
 For: the owner, to read end to end and relay to the Project team lead. Date: 2026-11-30.
-Everything here is backed by a source or a lab test; the backing is linked in each section. "Lab" means our own
-rebuildable environments: Phase A (home-lab cluster, Argo CD, Bifrost, NVIDIA-hosted models) and Phase B (a rented
-A100 serving a real NIM through the NIM Operator). Nothing here comes from inside the Project's systems.
+Lab results come only from our own rebuildable environments: Phase A (our lab cluster, Argo CD, Bifrost,
+NVIDIA-hosted models) and Phase B (a rented A100 serving a real NIM through the NIM Operator). Statements about the
+Project's current state come from the investigation pages (page 01) and the team's brief, marked *believed* or
+*to confirm* where unconfirmed. Each section links its backing.
 
 **Contents:** 1 Summary for the team lead · 2 The stack · 3 How a request flows · 4 What changes and why ·
 5 Bifrost as the gateway (the team's question) · 6 What we proved in the lab · 7 How this was stress-tested ·
@@ -27,13 +28,15 @@ the traps we hit doing it for real.
    (never environment branches), a catalogue of what runs where, generated manifests that show the exact PROD change
    in each merge request, and Ansible reduced to cluster bootstrap. It can start **before** Argo CD or Bifrost exist.
 3. **It has been proven end to end.** On a rented A100 (about USD 6.40) we served a NIM through the NIM Operator and
-   Argo CD and did cutover, failure injection, rollback by `git revert` and roll forward, all gated by smoke tests.
+   Argo CD and did cutover, failure injection, rollback by `git revert` and roll forward. Cutover and roll-forward
+   smoke were clean (6 passed, 0 failed); the gate caught the injected failure; after rollback to the hosted API the
+   smoke's tools step timed out on that API's latency from the rented host (an external limit, not the mechanism).
 4. **Several "obvious" settings break NVIDIA's stack** (read-only weights volume, deny-all network policies, Bifrost's
    private-network block, tool calling off). They are now known defaults, not production incidents.
 5. **Bifrost is plug-and-play for clients, not for every backend.** One OpenAI-compatible API, reasoning returned in
    standard fields, tools and JSON mode working. But each backend is configured, model-specific reasoning switches are
    silently dropped unless a header is set, single sign-on is an Enterprise feature, and its rate limits don't hold
-   under concurrent bursts. Details in §5.
+   in our concurrent-burst test. Details in §5.
 
 **Decisions needed** (unchanged from the investigation, plus one):
 1. Freeze the NeMo microservices layer; build model management on NIM Operator resources in git: yes/no.
@@ -41,8 +44,9 @@ the traps we hit doing it for real.
 3. Accept the re-scoped and new tickets: yes/no.
 4. **New:** adopt the one-`main`, folder-per-environment structure and its stepwise migration (§4): yes/no.
 
-**Effort:** about 30-50 person-days for the recommended path across DEV/QA/PROD, phased; building the original tickets
-on the sunset NeMo layer: about 60-95+, with redo risk (investigation page 07).
+**Effort:** about 30-50 person-days for phases 0-5 of the recommended path across DEV/QA/PROD (the phases sum to
+28-52), plus 2-15 for the NeMo-layer phase depending on retire-or-keep; building the original tickets on the sunset
+NeMo layer: about 60-95+, with redo risk (investigation page 07).
 
 ---
 
@@ -50,12 +54,12 @@ on the sunset NeMo layer: about 60-95+, with redo risk (investigation page 07).
 
 | Layer | Product / service | What it does | Status and lifecycle |
 |---|---|---|---|
-| Hardware | NVIDIA H200 (Project, 8 per large model); A100 (lab) | runs the models | — |
-| Kubernetes | VMware Tanzu / VKS (Project); k3s (lab) | the cluster | layout per env to confirm (§9) |
-| GPU enablement | **NVIDIA GPU Operator** | driver, container toolkit, device plugin, GPU metrics, node labels | Project v25.10.0; latest 26.7.3. NVIDIA **Infrastructure Branch** (1 year; 3 for LTSB infra). Upgrades rename DCGM metrics and restart GPU pods |
+| Hardware | NVIDIA H200 (Project: 8 for the large model, *believed*); A100 (lab) | runs the models | — |
+| Kubernetes | VMware Tanzu / VKS (Project, per the team's brief); k3s (lab) | the cluster | layout per env to confirm (§9) |
+| GPU enablement | **NVIDIA GPU Operator** | driver, container toolkit, device plugin, GPU metrics, node labels | Project v25.10.0; latest 26.7.3. NVIDIA **Infrastructure Branch** (1 year; 3 for LTSB infra). The 26.7 DCGM exporter renames metrics: check dashboards on each upgrade; driver upgrades disrupt GPU workloads on the node (*confirm the procedure for the version in use*) |
 | Model serving control | **NVIDIA NIM Operator** | two resources per model: **NIMCache** (put weights on storage) and **NIMService** (run the model on N GPUs); writes the Deployment, Service, probes | v3.1.4 current; its own NeMo CRDs deprecated (v3.1.3); support window not published (ask NVIDIA) |
 | Model runtime | **NIM** (NVIDIA Inference Microservice) | the model server (vLLM inside) with an OpenAI-compatible API | model-specific NIMs bundle one model; the **model-free NIM** serves weights you point it at. NIM images follow **Production Branches** (9 months) |
-| Models (Project) | GLM 5.2 (≈750B, 8×H200), Nemotron 3 Super, Whisper (speech, believed) | the services users call | speech may be a community image, not a NIM (to confirm) |
+| Models (Project) | GLM 5.2 (≈750 GB of FP8 weights, 8×H200, *believed*), Nemotron 3 Super, Whisper (speech, *believed*) | the services users call | speech may be a community image, not a NIM (to confirm) |
 | NVIDIA model management | **NeMo Microservices** (Deployment Management, Entity Store, Data Store, NIM Proxy) | API layer over the NIM Operator | **end of support 2026-10-01**: freeze, build nothing new |
 | NVIDIA successor | **NeMo Helix** (was NeMo Platform) | customisation, evaluation, workflows | 0.x, Helm, no GA statement: off the critical path |
 | Gateway | **Bifrost** (Maxim, Apache-2.0; Enterprise edition separate) | one front door: virtual keys, limits, routing, logging, format translation | v2.6.0 tested; planned, not deployed at the Project |
@@ -63,10 +67,10 @@ on the sunset NeMo layer: about 60-95+, with redo risk (investigation page 07).
 | GitOps | **Argo CD** | applies git to clusters and keeps them matching | planned, not deployed; v3.6.2 in the lab |
 | CI and repos | **GitLab** (+ CI) | merge requests, gates, protected jobs | tier to confirm (Community Edition cannot enforce approvals) |
 | Provisioning | **Ansible** | today: installs and deploys; target: cluster bootstrap only | — |
-| Secrets | **SOPS + age** (target) | encrypted secrets in git, one key per environment | today: mixed, plaintext `.env` seen |
+| Secrets | **SOPS + age** (target) | encrypted secrets in git, one key per environment | today: mixed (Ansible, manual); see page 01 |
 | Registry | **Harbor** | mirrored images and charts for the restricted network | — |
-| Scheduling / data | Volcano; OpenSearch; Neo4j; NV-Ingest | GPU batch scheduling; vector search; graph; document ingestion | wider stack (RAG stage), not this change |
-| Applications | Chat portal + inference service; Clio-style insights | user-facing app; usage insight reports | consumers of the gateway |
+| Scheduling / data | Volcano; OpenSearch (in the install sequence); Neo4j, NV-Ingest (wider RAG stack, per the brief) | GPU batch scheduling; vector search; graph; document ingestion | not this change |
+| Applications | Chat portal + inference service; Clio-style insights (per the brief) | user-facing app; usage insight reports | consumers of the gateway |
 | Observability | Prometheus/Grafana, OpenTelemetry | metrics, traces | NIM, GPU and gateway metrics to wire up |
 
 ---
@@ -130,14 +134,16 @@ reasoning models.
 
 - One OpenAI-compatible API: `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/models`, plus audio,
   images and batch. Also native-format adapters (`/anthropic`, `/genai`, `/bedrock`, `/cohere`).
-- **Format translation works:** live, an Anthropic-format client and an OpenAI Responses-API client both got correct
-  answers from a chat-completion backend (GLM), through the same provider.
+- **Format translation works:** live, an Anthropic-format client and an OpenAI Responses-API client both got
+  correctly shaped replies from a chat-completion backend, through the same provider (the Anthropic reply carried no
+  thinking block).
 - A model is addressed as `<provider>/<model>`, e.g. `nvidia-hosted/chat/glm`; aliases map our served names to each
   backend's model IDs.
 - **Reasoning comes back normalised:** whatever the backend returns, Bifrost answers with `message.reasoning` (plus
   `reasoning_content` and `reasoning_details`) and reasoning tokens in `usage.completion_tokens_details`, in normal and
-  streaming responses. Live-confirmed on both models (the backends themselves only return `reasoning_content`).
-- Tool calls and JSON mode pass through (live, both models).
+  streaming responses. Live-confirmed on both models for normal responses and on GLM for streaming (the backends
+  themselves only return `reasoning_content`).
+- Tool calls pass through (live, both models); JSON mode passes through (live, Nemotron).
 
 ### 5.2 What each backend needs (configure: not zero-config)
 
@@ -155,9 +161,9 @@ The model catalogue generates all of this, so adding a backend is a catalogue en
 
 | Control | What Bifrost does | Live result |
 |---|---|---|
-| `reasoning_effort` (or Bifrost's `reasoning: {effort}`) | normalised and forwarded; translated to each vendor's form for built-in providers (Anthropic thinking budget, Gemini thinking config, Bedrock) | forwarded: identical to calling the backend directly. Whether it changes anything **depends on the model** (it cut GLM's reasoning; Nemotron ignored it) |
+| `reasoning_effort` (or Bifrost's `reasoning: {effort}`) | normalised and forwarded; translated to each vendor's form for built-in providers (Anthropic thinking budget, Gemini thinking config, Bedrock) | forwarded: identical to calling the backend directly. Whether it changes anything **depends on the model** (in our small test it reduced GLM's reasoning tokens and Nemotron ignored it) |
 | `reasoning: {max_tokens}` (a thinking budget) | translated for Anthropic/Gemini; **not** forwarded to OpenAI-compatible backends | accepted, no effect |
-| **Model-specific thinking switches**, e.g. `chat_template_kwargs: {enable_thinking: false}` (Nemotron, Qwen, GLM-family servers) | **silently dropped** unless the request carries `x-bf-passthrough-extra-params: true` (the built-in `vllm` provider forwards them automatically, per docs) | **Without the header: ignored** (Nemotron still produced 225-284 reasoning tokens; directly it produced 0). **With the header: honoured** (thinking off, 4 tokens). Repeated twice |
+| **Model-specific thinking switches**, e.g. `chat_template_kwargs: {enable_thinking: false}` (Nemotron, Qwen, GLM-family servers) | **silently dropped** unless the request carries `x-bf-passthrough-extra-params: true` (the built-in `vllm` provider forwards them automatically per Bifrost's source; untested live and unconfirmed against a NIM) | **Without the header: ignored** (Nemotron still produced 225-284 reasoning tokens; directly it produced 0). **With the header: honoured** (thinking off, 4 tokens). Repeated twice |
 | A per-model *default* thinking mode set at the gateway | not available (open feature request) | — |
 
 **What this means for the Project:** reasoning models (GLM 5.2 and Nemotron think by default) need a decision per
@@ -173,7 +179,7 @@ empty answers.
 | Single entry point, OpenAI-compatible | yes | plus Anthropic/Responses translation |
 | Authentication | **virtual keys** (header `x-bf-vk`) | **SSO / OIDC user identity is Enterprise-only.** With open source, identity stays at Traefik/Keycloak, and requests are mapped to virtual keys (per app or team) |
 | Model allow-lists per key | yes | key IDs must be set explicitly: empty = deny all (Phase A) |
-| Rate limits and budgets | per key / team / provider, requests and tokens | **fair-use, not overload protection:** live, 28/min held for sequential requests, but **a 40-request concurrent burst all reached the backend**. Protect GPUs with backend-side concurrency limits too |
+| Rate limits and budgets | per key / team / provider, requests and tokens | **treat as fair-use, not overload protection:** live, 28/min held for sequential requests, but in our test (one replica, 40 concurrent requests, run twice) **all 40 reached the backend**; mechanism not identified. Protect GPUs with backend-side concurrency limits too |
 | Retries, fallbacks, load balancing | retries (off by default), fallbacks, weighted key balancing | health-based routing and circuit breaking are Enterprise |
 | Logging and observability | request logs (SQLite/Postgres/ClickHouse), Prometheus, OpenTelemetry | **prompt content is logged by default**: turn it off explicitly |
 | Guardrails (PII, content safety) | Enterprise | or a separate guardrail service |
@@ -210,12 +216,15 @@ Evidence: `docs/research/2026-11-29-bifrost-live-tests.md` (live) and `docs/rese
 
 **Phase A (home lab, hosted models):** catalogue → generated Bifrost config; promotion DEV → QA → PROD by merge
 request with smoke evidence; a limit change propagated to a running gateway and was read back; rebuild from the
-runbook in 16 minutes. Findings: Bifrost virtual keys deny everything unless key IDs are set; prompt logging is on by
-default; Argo CD's `default` project allows everything; GitHub's secret scanning does not recognise NVIDIA keys.
+runbook in about 16 minutes. Findings: Bifrost virtual keys deny everything unless key IDs are set; prompt logging is
+on by default; Argo CD's `default` project allows everything; in one probe GitHub push protection did not block a
+fake `nvapi-` NVIDIA key (so a dedicated secret scanner is needed).
 
 **Phase B (rented A100, real NIM):** GPU working in pods through the GPU Operator; model weights cached in 2.5 min;
 NIM ready in 129 s (107 s warm); cutover from hosted to local NIM passing every smoke check; failure injection caught
-by the gate; rollback by `git revert` and roll forward. Findings, each now a default in the design:
+by the gate; rollback by `git revert` (its smoke's tools step timed out on the slow hosted API) and roll forward
+(clean). The hosted-API baseline smoke never passed on the rented host, because of that API's latency there.
+Findings, each now a default in the design:
 
 1. A **read-only weights volume** stops the NIM starting: mount read-write; protect weights with separate volumes.
 2. A **deny-all network policy** blocks the NIM Operator's own readiness check: the model is healthy but reported
@@ -224,12 +233,12 @@ by the gate; rollback by `git revert` and roll forward. Findings, each now a def
 4. **Tool calling is off** on the NIM, and the documented environment variables didn't turn it on;
    `NIM_PASSTHROUGH_ARGS="--enable-auto-tool-choice --tool-call-parser <parser>"` did. Matters for Cline and agents.
 5. The gateway's **model list answers with the model down**: health checks must make a real request.
-6. NVIDIA **retired a hosted model overnight** (HTTP 410), and hosted response time varied from 2-4 s (Australia) to
-   150-260 s (US cloud host).
+6. NVIDIA **retired a hosted model overnight** (HTTP 410), and hosted response time varied from 2-4 s (from our own
+   region) to 150-260 s (from the US cloud host).
 7. A `git revert` rollback can **conflict in generated config**: regenerate from the catalogue, never hand-merge.
 
-Plus from this round (§5): thinking switches dropped without the pass-through header; rate limits don't hold under
-concurrent bursts.
+Plus from this round (§5): thinking switches dropped without the pass-through header; the per-key rate limit did not
+hold in our concurrent-burst test.
 
 ---
 
@@ -237,19 +246,21 @@ concurrent bursts.
 
 - **Design:** two independent reviews in separate contexts: a reviewer that fact-checked NVIDIA's lifecycle claims
   against NVIDIA's own pages (branch lengths, PB6 end of support, the model-NIM end of support: all confirmed) and a
-  devil's advocate. They found 11 critical problems in the first draft (contradictory layout rules, platform edits
-  hitting all environments at once, plaintext-secret history surviving the migration, CI holding PROD cluster-admin,
-  unverified weights, an unproven model-free default); all confirmed, all fixed in revision 2.
-- **Template:** built and tested in CI (more than 20 gates, each with a test that proves it fails when it should); a
-  code review found 13 important gaps (secrets never deployed, an egress check that could be bypassed, environments
-  silently coupled by YAML anchors); all fixed, the bypass re-tested by mutation.
-- **Bifrost:** documentation and source research, then 16 live tests plus a pass-through and rate-limit follow-up
-  (§5), including a deliberate concurrent burst.
+  devil's advocate. Between them they raised 11 critical findings on the first draft, about 8 distinct
+  (contradictory layout rules, platform edits hitting all environments at once, plaintext-secret history surviving
+  the migration, CI holding PROD cluster-admin, unverified weights, an unproven model-free default); every claim we
+  checked reproduced, and all were addressed in revision 2 (spec §15).
+- **Template:** built and tested in CI (more than 20 gates, each with a fixture that proves it fails when it should);
+  a code review found 13 important gaps (secrets never deployed, an egress check that could be bypassed, environments
+  silently coupled by YAML anchors); all fixed, each with a failing fixture (spec §16), and the bypass re-tried by
+  hand against the fixed check, which rejected it.
+- **Bifrost:** documentation and source research, then 16 live tests (including the pass-through and rate-limit
+  tests, §5), with a deliberate concurrent burst.
 - **Real hardware:** the Phase B A100 session (§6).
 
 **Still unproven:** the model-free NIM serving pre-staged weights in an air gap (the next GPU session; needed before
 the January 2027 end of support); manual Argo CD sync ordering on a live Argo for QA/PROD; the GitLab CI file (a
-translation of the tested GitHub CI); the 750B model's real cold-start time.
+translation of the tested GitHub CI); the large model's real cold-start time.
 
 ---
 
@@ -259,11 +270,11 @@ translation of the tested GitHub CI); the 750B model's real cold-start time.
 |---|---|---|
 | 2026-10-01 (past) | NeMo Microservices end of support | freeze; decision record (page 08) |
 | January 2027 | Production Branch 6 end of support; model-specific Llama-3.1-8B, Llama-3.3-70B, Nemotron Super 49B, Nemotron 3 Nano NIMs end of support | confirm which NIM images the Project runs and their branch; plan the move (model-free NIM or a supported model-specific NIM) |
-| October 2027 | LTSB 2 end of support | — |
+| October 2027 (planned) | LTSB 2 end of life | — |
 | Ongoing | GPU Operator upgrades rename metrics and restart GPU pods | dashboards and outage windows are part of each upgrade |
 
 Top risks: single-replica upgrades of large models are outages (operator rollout is fixed at one-at-a-time); deleting
-a weights cache deletes its volume (1.5 TB to re-stage in an air gap); two controllers (Ansible and GitOps) fighting
+a weights cache deletes its volume (~750 GB to re-stage in an air gap); two controllers (Ansible and GitOps) fighting
 over the same models during migration; new secrets added the old way; knowledge concentrated in the people who know
 the manual steps. Full register: page 05 (R1-R11, L1-L14).
 
@@ -272,7 +283,7 @@ the manual steps. Full register: page 05 (R1-R11, L1-L14).
 ## 9. Open questions
 
 **For the team:** cluster layout and Argo CD instances per environment · GitLab tier · whether PROD reads from a
-mirror · which NIM images and branches run in each environment · whether QA hardware matches PROD · the 750B model's
+mirror · which NIM images and branches run in each environment · whether QA hardware matches PROD · the large model's
 cold-start time · default thinking mode per model, and who controls it · age-key custody.
 **For NVIDIA:** the NIM Operator's support window · the PB6 successor and date · the model-free NIM with custom
 weights from a pre-staged volume, air-gapped.
@@ -287,8 +298,8 @@ weights from a pre-staged volume, air-gapped.
    Bifrost, step by step."
 4. "We proved it on real GPUs for about six dollars, including rollback, and found the settings that break NIMs."
 5. "Bifrost gives us one OpenAI-compatible endpoint and normalises reasoning output. Each backend still needs
-   configuring, reasoning switches need a pass-through header, SSO is Enterprise-only, and its rate limits are
-   fair-use, not overload protection."
+   configuring, reasoning switches need a pass-through header, SSO is Enterprise-only, and its rate limits should be
+   treated as fair-use, not overload protection."
 6. "Decisions needed: freeze NeMo, Bifrost as the single entry point, the re-scoped tickets, and the repo structure."
 
 ---

@@ -40,7 +40,7 @@ NIMs, NetworkPolicy, and a decision record on the NeMo layer. See *Gap analysis*
 
 ## Effort (rough)
 
-Recommended path across DEV/QA/PROD: **~30–50 person-days**, phased (see *Recommendation*). Building the tickets
+Recommended path across DEV/QA/PROD: **~30–50 person-days** for phases 0–5, plus 2–15 for the NeMo-layer phase, phased (see *Recommendation*). Building the tickets
 as written on the sunset NeMo layer, plus the automation that is needed anyway: **~60–95+**, with redo risk.
 
 ## Decisions needed
