@@ -7,6 +7,7 @@ part is, how it is deployed and run as a lifecycle with GitOps, and the evidence
 
 | Area | What it is | Start with |
 |---|---|---|
+| **Briefing (read first)** | One document: summary for the team lead, the stack, the lifecycle, Bifrost as the gateway (live-tested), lab proof, dates, open questions | [`docs/project-investigation/platform-briefing.md`](docs/project-investigation/platform-briefing.md) |
 | **Platform GitOps reference** | The target structure for running NVIDIA AI as a platform + service lifecycle (one `main`, folders per env, catalogue, rendered manifests, gates). A working template, tested in CI. | [`reference/platform-gitops/`](reference/platform-gitops/) · design [`specs/2026-11-26-platform-gitops-lifecycle-design.md`](docs/superpowers/specs/2026-11-26-platform-gitops-lifecycle-design.md) |
 | **Understanding (owner notes)** | The why behind the design, in plain terms | [`docs/notes/understanding-gitops-ai-platform-lifecycle.md`](docs/notes/understanding-gitops-ai-platform-lifecycle.md) |
 | **Ticket deliverable** | Confluence page set for the Project investigation (NeMo operator approach) | [`docs/project-investigation/confluence/`](docs/project-investigation/confluence/README.md) |

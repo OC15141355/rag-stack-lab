@@ -43,7 +43,7 @@ migration guide; a fine-tuning/evaluation workflow is approved (then trial Helix
 | **5. QA then PROD cutover** | Rehearsed cutover + rollback; digest-pinned identical artefacts; monitoring parity | QA, PROD | M · 6–10 days |
 | **6. NeMo layer** | Retire unused NeMo services, or keep frozen with Postgres backups; revisit Helix at GA | all | S–L · 2–15 days |
 
-**Total (Option 1): ~30–50 person-days.** Option 2 (tickets as written, plus the automation still needed):
+**Total (Option 1): ~30–50 person-days for phases 0–5 (the phases sum to 28–52), plus 2–15 for phase 6 depending on retire-or-keep.** Option 2 (tickets as written, plus the automation still needed):
 ~60–95+, with redo risk.
 
 **Assumptions:** Kubernetes versions compatible with the installed operators; cluster-scope changes approvable within
