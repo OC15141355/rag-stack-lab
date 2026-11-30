@@ -322,6 +322,7 @@ needs. **SOPS + age:** encrypted secrets in git. Full glossary: page C.
 | My plain-language understanding of the lifecycle | `docs/notes/understanding-gitops-ai-platform-lifecycle.md` |
 | Reference design and its review triage | `docs/superpowers/specs/2026-11-26-platform-gitops-lifecycle-design.md` |
 | Working template | `reference/platform-gitops/` |
+| How Argo CD integrates (app-of-apps, projects, sync per env, health, secrets) | `docs/project-investigation/confluence/10-argo-cd-integration.md` |
 | Lab evidence | `docs/raglab-phase-a-findings.md`, `docs/raglab-phase-b-findings.md` |
 | Bifrost evidence | `docs/research/2026-11-29-bifrost-live-tests.md`, `docs/research/2026-11-29-bifrost-gateway-research.md` |
 | NVIDIA lifecycle research | `docs/research/2026-11-26-lifecycle-gitops-research.md` |
