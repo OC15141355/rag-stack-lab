@@ -1,0 +1,114 @@
+{
+  "realm": "poc",
+  "groups": [
+    "team-a",
+    "team-b",
+    "team-c",
+    "ops"
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "id": "00000000-0000-4000-8000-0000000000a1",
+      "groups": [
+        "team-a"
+      ],
+      "purpose": "main team-a user (T1, T2, T4, T11, T14, T16)"
+    },
+    {
+      "username": "bob",
+      "id": "00000000-0000-4000-8000-0000000000b2",
+      "groups": [
+        "team-a"
+      ],
+      "purpose": "disabled in T6"
+    },
+    {
+      "username": "carol",
+      "id": "00000000-0000-4000-8000-0000000000c3",
+      "groups": [
+        "team-a"
+      ],
+      "purpose": "key cap under parallel creates (T4); disabled while Keycloak is unreachable (T6)"
+    },
+    {
+      "username": "dave",
+      "id": "00000000-0000-4000-8000-0000000000d4",
+      "groups": [
+        "team-a"
+      ],
+      "purpose": "deleted in T6"
+    },
+    {
+      "username": "erin",
+      "id": "00000000-0000-4000-8000-0000000000e5",
+      "groups": [
+        "team-a"
+      ],
+      "purpose": "brute-force locked in T6 (must NOT be revoked)"
+    },
+    {
+      "username": "frank",
+      "id": "00000000-0000-4000-8000-0000000000f6",
+      "groups": [
+        "team-a"
+      ],
+      "purpose": "moved team-a -> team-b in T7"
+    },
+    {
+      "username": "grace",
+      "id": "00000000-0000-4000-8000-000000000007",
+      "groups": [
+        "team-b"
+      ],
+      "purpose": "team-b user (T4 tier refusal, T10, T16 user B)"
+    },
+    {
+      "username": "heidi",
+      "id": "00000000-0000-4000-8000-000000000008",
+      "groups": [
+        "team-c"
+      ],
+      "purpose": "team-c user (T9 team deletion)"
+    },
+    {
+      "username": "ivan",
+      "id": "00000000-0000-4000-8000-000000000009",
+      "groups": [],
+      "purpose": "in no team (T10)"
+    },
+    {
+      "username": "judy",
+      "id": "00000000-0000-4000-8000-000000000010",
+      "groups": [
+        "team-a",
+        "team-b"
+      ],
+      "purpose": "in two teams (T4, T10)"
+    },
+    {
+      "username": "ken",
+      "id": "00000000-0000-4000-8000-000000000011",
+      "groups": [
+        "team-a"
+      ],
+      "purpose": "removed from team-a during a Grafana session (T10)"
+    },
+    {
+      "username": "mallory",
+      "id": "00000000-0000-4000-8000-000000000012",
+      "groups": [
+        "team-a"
+      ],
+      "purpose": "disabled with a still-valid token (T5)"
+    },
+    {
+      "username": "oliver",
+      "id": "00000000-0000-4000-8000-000000000013",
+      "groups": [
+        "ops"
+      ],
+      "purpose": "ops org (T10)"
+    }
+  ]
+}
