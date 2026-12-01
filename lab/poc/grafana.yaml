@@ -15,6 +15,30 @@ spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext: {runAsNonRoot: true, runAsUser: 472, runAsGroup: 472, fsGroup: 472, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        - name: fetch-jwks
+          image: python:3.12-slim@sha256:a0e2dd78cc679ddfffea960fe45ecfcff9ac2f68d67917a0edfcde5c2100151b
+          command:
+            - python3
+            - -c
+            - |
+              import json, time, urllib.request
+              url = "http://poc-keycloak.raglab-poc.svc:8080/realms/poc/protocol/openid-connect/certs"
+              for attempt in range(120):
+                  try:
+                      keys = json.load(urllib.request.urlopen(url, timeout=5))
+                      sig = [k for k in keys.get("keys", []) if k.get("use") == "sig"]
+                      if sig:
+                          open("/out/jwks.json", "w").write(json.dumps({"keys": sig}))
+                          print("jwks: %d signing key(s)" % len(sig)); break
+                  except Exception as e:
+                      print("waiting for keycloak:", type(e).__name__)
+                  time.sleep(5)
+              else:
+                  raise SystemExit("keycloak JWKS unavailable")
+          resources: {requests: {cpu: 10m, memory: 24Mi}, limits: {memory: 48Mi, ephemeral-storage: 8Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsUser: 1000, runAsGroup: 1000, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: jwks, mountPath: /out}]
       containers:
         - name: grafana
           image: grafana/grafana:12.3.0@sha256:70d9599b186ce287be0d2c5ba9a78acb2e86c1a68c9c41449454d0fc3eeb84e8
@@ -50,7 +74,9 @@ spec:
             - {name: GF_AUTH_GENERIC_OAUTH_ORG_MAPPING, value: "team-a:team-a:Viewer team-b:team-b:Viewer team-c:team-c:Viewer ops:ops:Viewer"}
             - {name: GF_AUTH_JWT_ENABLED, value: "true"}
             - {name: GF_AUTH_JWT_HEADER_NAME, value: X-JWT-Assertion}
-            - {name: GF_AUTH_JWT_JWK_SET_URL, value: "http://poc-keycloak.raglab-poc.svc:8080/realms/poc/protocol/openid-connect/certs"}
+            # Grafana 12 refuses a non-https jwk_set_url (found live); the keys are fetched at pod start by the
+            # fetch-jwks init container. A Keycloak key rotation needs a Grafana restart (production: https URL).
+            - {name: GF_AUTH_JWT_JWK_SET_FILE, value: /etc/grafana-jwks/jwks.json}
             - {name: GF_AUTH_JWT_EXPECT_CLAIMS, value: '{"iss": "http://poc-keycloak.raglab-poc.svc:8080/realms/poc", "aud": ["poc-grafana"]}'}
             - {name: GF_AUTH_JWT_USERNAME_CLAIM, value: preferred_username}
             - {name: GF_AUTH_JWT_EMAIL_CLAIM, value: email}
@@ -65,7 +91,7 @@ spec:
           livenessProbe: {httpGet: {path: /api/health, port: http}, initialDelaySeconds: 60, periodSeconds: 30}
           resources: {requests: {cpu: 50m, memory: 96Mi}, limits: {memory: 192Mi, ephemeral-storage: 256Mi}}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
-          volumeMounts: [{name: data, mountPath: /var/lib/grafana}]
+          volumeMounts: [{name: data, mountPath: /var/lib/grafana}, {name: jwks, mountPath: /etc/grafana-jwks, readOnly: true}]
         - name: grafana-setup
           image: python:3.12-slim@sha256:a0e2dd78cc679ddfffea960fe45ecfcff9ac2f68d67917a0edfcde5c2100151b
           command: [python3, -u, /app/grafana_setup.py]
@@ -87,6 +113,7 @@ spec:
           volumeMounts: [{name: src, mountPath: /app, readOnly: true}]
       volumes:
         - {name: data, emptyDir: {sizeLimit: 192Mi}}
+        - {name: jwks, emptyDir: {sizeLimit: 1Mi}}
         - {name: src, configMap: {name: poc-src}}
 ---
 apiVersion: v1

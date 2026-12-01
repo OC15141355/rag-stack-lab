@@ -48,7 +48,7 @@ jobs:
           fi
           # Verifier, renderer, policy model, schema and "Jira" tickets all come from the BASE branch, never the PR.
           # git archive fails (and so does this step) if any of them is missing on the base: fail closed.
-          base="$RUNNER_TEMP/base"; mkdir -p "$base"
+          base="$RUNNER_TEMP/poc-exception-base"; mkdir -p "$base"
           git archive "origin/$BASE_REF" scripts/poc lab/poc/src/policy.py lab/poc/policy tests/poc/fixtures/jira | tar -x -C "$base"
           for f in scripts/poc/jira_to_mr.py scripts/poc/render_policy.py lab/poc/src/policy.py \
                    lab/poc/policy/policy.schema.json lab/poc/policy/policy.yaml; do
