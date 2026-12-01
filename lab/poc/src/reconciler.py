@@ -5,10 +5,15 @@ never sends usage fields or reset_budget_usage; stamps metadata.policy_version (
 never re-enables a key; disables a team's keys (and verifies) before deleting the team; at most
 POC_MAX_TEAM_DELETES per sweep; an unreadable/invalid policy means no action. A crash simply resumes on the next
 sweep because every sweep recomputes from current state.
+Fail-safe (fix round 1): an unrecognised list response raises (no action); the sweep aborts before any key action if
+the team list is empty while keys reference teams, or a policy team is still missing after the team reconcile; a key
+whose team binding cannot be confirmed is an anomaly (metric, no action), never an "orphan" to disable; and a sweep
+that would disable more than max(POC_DISABLE_BREAKER_MIN, POC_DISABLE_BREAKER_PCT % of managed keys) aborts.
 """
 from __future__ import annotations
 
 import datetime as dt
+import math
 import os
 import socket
 import threading
@@ -27,7 +32,10 @@ for n, k, h in [("reconciler_sweeps_total", "counter", "Completed sweeps"),
                 ("reconciler_last_sweep_seconds", "gauge", "Duration of the last completed sweep"),
                 ("reconciler_last_success_timestamp_seconds", "gauge", "End time of the last completed sweep"),
                 ("reconciler_keys_managed", "gauge", "Managed keys seen in the last sweep"),
-                ("reconciler_policy_info", "gauge", "Current policy version (label)")]:
+                ("reconciler_policy_info", "gauge", "Current policy version (label)"),
+                ("reconciler_aborts_total", "counter", "Sweeps aborted before any key action, by reason"),
+                ("reconciler_breaker_trips_total", "counter", "Sweeps where planned disables exceeded the breaker"),
+                ("reconciler_anomalies_total", "counter", "Keys left untouched because their team binding is inconsistent")]:
     METRICS.declare(n, k, h)
 
 EPS = 1e-9
@@ -95,10 +103,12 @@ def key_update(vk: dict, desired: dict, version_key: str, carry_ids: bool) -> di
 
 class Reconciler:
     def __init__(self, g: gov.Gov, policy_path: str, workers: int = 4, carry_ids: bool = True,
-                 max_team_deletes: int = 1, today=None):
+                 max_team_deletes: int = 1, today=None, disable_pct: float = 1.0, disable_min: int = 5):
         self.g, self.policy_path, self.workers = g, policy_path, workers
         self.carry_ids, self.max_team_deletes = carry_ids, max_team_deletes
         self.today = today or dt.date.today
+        self.disable_pct, self.disable_min = disable_pct, disable_min
+        self._known_team_ids: set = set()
         self.status = {"started_at": time.time(), "hostname": socket.gethostname(), "sweeps": 0,
                        "policy_version": None, "policy_loaded_at": None, "converged": False}
         self._lock = threading.Lock()
@@ -146,10 +156,15 @@ class Reconciler:
                 METRICS.inc("reconciler_updates_total", kind="team", reason="drift_or_policy")
                 poclib.log("team_updated", team=name, fields=sorted(body))
 
-    def delete_removed_teams(self, p: dict, teams: dict[str, dict], keys: list[dict], counts: dict):
+    def delete_removed_teams(self, p: dict, teams: dict[str, dict], keys: list[dict], counts: dict, limit: int):
         removed = [t for n, t in teams.items() if n not in p["teams"] and t.get("id")]
         for t in removed[: self.max_team_deletes]:
             mine = [k for k in keys if gov.team_id(k) == t["id"]]
+            if sum(gov.is_active(k) for k in mine) > limit:
+                METRICS.inc("reconciler_breaker_trips_total")
+                poclib.log("team_delete_breaker", team=t.get("name"), active_keys=sum(gov.is_active(k) for k in mine),
+                           limit=limit)
+                continue
             for k in mine:
                 if gov.is_active(k):
                     self.g.update_key(k["id"], {"is_active": False})
@@ -167,37 +182,64 @@ class Reconciler:
             poclib.log("team_delete_limited", pending=len(removed) - self.max_team_deletes)
 
     # -- keys
-    def plan_key(self, p: dict, teams_by_id: dict, vk: dict) -> dict | None:
+    def plan_key(self, p: dict, teams_by_id: dict, vk: dict) -> tuple[str, dict | None]:
+        """("ok", body|None) or ("anomaly", None). A key whose team binding cannot be confirmed (no team_id, an
+        unknown team id, or a team that does not match its metadata) is never acted on: a missing field in a
+        response must not look like an orphan. Keys of a team removed by policy are handled (disabled before the
+        team is deleted) by delete_removed_teams."""
         ident = gov.identity(vk)
         team, tier = ident["team"], ident["tier"]
         tid = gov.team_id(vk)
-        if team not in p["teams"] or tid is None or tid not in teams_by_id:
-            # orphan or team removed: no active key may be left without a policy team
-            return {"is_active": False} if gov.is_active(vk) else None
+        if tid is None or tid not in teams_by_id or teams_by_id[tid].get("name") != team or team not in p["teams"]:
+            return "anomaly", None
         desired = pol.effective_key(p, team, tier, self.today())
         if desired is None:
-            return {"is_active": False} if gov.is_active(vk) else None
-        body = key_update(vk, desired, "policy_version", self.carry_ids)
-        return body or None
+            return "ok", ({"is_active": False} if gov.is_active(vk) else None)
+        return "ok", (key_update(vk, desired, "policy_version", self.carry_ids) or None)
+
+    def _abort(self, reason: str, counts: dict, **info) -> dict:
+        METRICS.inc("reconciler_aborts_total", reason=reason)
+        self.status.update(converged=False, last_abort={"reason": reason, "at": time.time(), **info})
+        poclib.log("sweep_aborted", reason=reason, **info)
+        return {"aborted": reason, **counts}
 
     def sweep(self) -> dict:
         t0 = time.time()
         counts = dict(teams_created=0, teams_updated=0, teams_deleted=0, keys_updated=0, keys_disabled=0,
-                      keys_failed=0)
+                      keys_failed=0, anomalies=0)
         p = self.load_policy()
         if p is None:
             return {"skipped": "policy unavailable"}
         version = pol.version_of(p)
         self.status.update(sweep_started=t0)
+        keys = self.g.list_keys()            # raises on an unrecognised shape: no action this sweep
         teams = {t.get("name"): t for t in self.g.list_teams() if t.get("name")}
+        managed = [k for k in keys if gov.is_managed(k)]
+        referenced = {gov.team_id(k) for k in keys if gov.team_id(k)}
+        if not teams and (referenced or self._known_team_ids):
+            return self._abort("team list empty while keys reference teams", counts, referenced=len(referenced))
         self.reconcile_teams(p, teams, counts)
         teams = {t.get("name"): t for t in self.g.list_teams() if t.get("name")}
-        keys = self.g.list_keys()
-        self.delete_removed_teams(p, teams, keys, counts)
+        missing = sorted(n for n in p["teams"] if not teams.get(n, {}).get("id"))
+        if missing:
+            return self._abort("policy teams missing after team reconcile", counts, missing=missing)
+        self._known_team_ids = {t["id"] for t in teams.values() if t.get("id")}
+        limit = max(self.disable_min, math.floor(len(managed) * self.disable_pct / 100))
+        self.delete_removed_teams(p, teams, keys, counts, limit)
         teams_by_id = {t["id"]: t for n, t in teams.items() if n in p["teams"] and t.get("id")}
-        managed = [k for k in keys if gov.is_managed(k)]
-        plans = [(k, self.plan_key(p, teams_by_id, k)) for k in managed]
-        plans = [(k, b) for k, b in plans if b]
+        plans = []
+        for k in managed:
+            kind, body = self.plan_key(p, teams_by_id, k)
+            if kind == "anomaly":
+                counts["anomalies"] += 1
+                METRICS.inc("reconciler_anomalies_total")
+                poclib.log("key_anomaly", key_id=k.get("id"), team_id=gov.team_id(k), team=gov.identity(k).get("team"))
+            elif body:
+                plans.append((k, body))
+        n_disable = sum(1 for _, b in plans if b == {"is_active": False})
+        if n_disable > limit:
+            METRICS.inc("reconciler_breaker_trips_total")
+            return self._abort("disable breaker", counts, planned_disables=n_disable, limit=limit)
         self.status.update(keys_pending=len(plans))
 
         def apply(item):
@@ -216,7 +258,7 @@ class Reconciler:
                 if res != "failed":
                     METRICS.inc("reconciler_updates_total", kind="key", reason=res)
         dur = time.time() - t0
-        changed = sum(v for k, v in counts.items() if k != "keys_failed")
+        changed = sum(v for k, v in counts.items() if k not in ("keys_failed", "anomalies"))
         self.status.update(sweeps=self.status["sweeps"] + 1, sweep_completed=time.time(), last_sweep_seconds=round(dur, 3),
                            last_counts=counts, keys_total=len(keys), keys_managed=len(managed), keys_pending=0,
                            swept_policy_version=version,
@@ -261,7 +303,9 @@ def main():
     RECONCILER = Reconciler(g, poclib.env("POC_POLICY_PATH", "/policy/policy.json"),
                             workers=int(poclib.env("POC_RECONCILE_WORKERS", "4")),
                             carry_ids=poclib.env("POC_CARRY_IDS", "true") == "true",
-                            max_team_deletes=int(poclib.env("POC_MAX_TEAM_DELETES", "1")))
+                            max_team_deletes=int(poclib.env("POC_MAX_TEAM_DELETES", "1")),
+                            disable_pct=float(poclib.env("POC_DISABLE_BREAKER_PCT", "1")),
+                            disable_min=int(poclib.env("POC_DISABLE_BREAKER_MIN", "5")))
     poclib.serve(Handler, int(poclib.env("PORT", "8080")))
     poclib.log("reconciler_started", pid=os.getpid())
     RECONCILER.run_forever(float(poclib.env("POC_RECONCILE_INTERVAL", "30")))

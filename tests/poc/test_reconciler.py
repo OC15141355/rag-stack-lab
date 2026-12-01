@@ -137,13 +137,64 @@ def test_team_removed_disables_keys_before_delete(env):
     assert all(not (v["is_active"] and v["team_id"] is None) for v in fake.keys.values())
 
 
-def test_orphan_key_disabled(env):
+def test_key_without_team_is_an_anomaly_not_a_disable(env):
     fake, r, _, bg = env
     r.sweep()
     k = add_key(fake, bg)
     fake.keys[k["id"]]["team_id"] = None
     r.sweep()
-    assert fake.keys[k["id"]]["is_active"] is False
+    assert fake.keys[k["id"]]["is_active"] is True
+    assert r.status["last_counts"]["anomalies"] == 1
+
+
+def disables(fake):
+    return [c for c in fake.mutating_calls() if c[0] == "PUT" and c[2] == {"is_active": False}]
+
+
+def test_list_without_team_id_disables_nothing(env):
+    fake, r, _, bg = env
+    r.sweep()
+    for i in range(8):
+        add_key(fake, bg, sub=f"s{i}")
+    fake.list_without_team_id = True
+    r.sweep()
+    assert disables(fake) == [] and all(v["is_active"] for v in fake.keys.values())
+
+
+def test_empty_team_list_aborts_without_duplicates_or_disables(env):
+    fake, r, _, bg = env
+    r.sweep()
+    for i in range(3):
+        add_key(fake, bg, sub=f"s{i}")
+    fake.teams_list_override = {"teams": [], "count": 0}
+    res = r.sweep()
+    assert res.get("aborted")
+    assert len(fake.teams) == 3 and disables(fake) == []
+    assert not [c for c in fake.mutating_calls() if c[0] == "POST" and c[1].endswith("/teams")][3:]
+
+
+def test_unrecognised_list_wrapper_raises_and_sweep_takes_no_action(env):
+    fake, r, _, bg = env
+    r.sweep()
+    add_key(fake, bg)
+    fake.keys_wrapper = "data_v2"
+    n = len(fake.mutating_calls())
+    with pytest.raises(gov.GovError):
+        r.sweep()
+    assert len(fake.mutating_calls()) == n
+
+
+def test_disable_breaker(env):
+    fake, r, path, bg = env
+    r.sweep()
+    for i in range(8):
+        add_key(fake, bg, tier="power", sub=f"p{i}", models={"mock-upstream": ["mock/small", "mock/large"]})
+    p = copy.deepcopy(POLICY)
+    p["teams"]["team-a"]["tiers"] = ["standard"]
+    write(path, p)
+    res = r.sweep()
+    assert res.get("aborted") == "disable breaker" and disables(fake) == []
+    assert rc.METRICS.get("reconciler_breaker_trips_total") >= 1
 
 
 def test_at_most_one_team_deleted_per_sweep(env):

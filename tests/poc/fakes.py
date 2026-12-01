@@ -24,6 +24,10 @@ class FakeBifrost:
         self.teams: dict[str, dict] = {}
         self.calls: list[tuple[str, str, object]] = []
         self.fail_key_puts = 0   # number of upcoming key PUTs that fail with 500
+        # shape faults (I1): drop team_id from list items, override the teams list, rename the list wrapper
+        self.list_without_team_id = False
+        self.teams_list_override = None
+        self.keys_wrapper = "virtual_keys"
 
     def _resp(self, status, obj):
         return poclib.HttpResponse(status, {"content-type": "application/json"}, json.dumps(obj).encode())
@@ -68,8 +72,11 @@ class FakeBifrost:
                     elif k == "team_id":
                         items = [x for x in items if x.get("team_id") == v]
                 off, lim = int(q.get("offset", 0)), int(q.get("limit", 100))
-                page = items[off:off + lim]
-                return self._resp(200, {"virtual_keys": copy.deepcopy(page), "count": len(page),
+                page = copy.deepcopy(items[off:off + lim])
+                if self.list_without_team_id:
+                    for x in page:
+                        x.pop("team_id", None)
+                return self._resp(200, {self.keys_wrapper: page, "count": len(page),
                                         "total_count": len(items), "limit": lim, "offset": off})
             if method == "POST":
                 if any(k["name"] == doc["name"] for k in self.keys.values()):
@@ -105,6 +112,8 @@ class FakeBifrost:
                 return self._resp(200, {"message": "updated", "virtual_key": copy.deepcopy(vk)})
         if p == "/api/governance/teams":
             if method == "GET":
+                if self.teams_list_override is not None:
+                    return self._resp(200, self.teams_list_override)
                 return self._resp(200, {"teams": copy.deepcopy(list(self.teams.values())), "count": len(self.teams)})
             if method == "POST":
                 tid = "team-" + uuid.uuid4().hex[:8]

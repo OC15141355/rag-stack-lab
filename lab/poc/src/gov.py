@@ -21,16 +21,15 @@ class GovError(Exception):
 
 
 def _items(doc, *names):
+    """A bare list, or the list under one of the expected wrapper keys (null = empty). Anything else RAISES:
+    silently reading an unrecognised shape as "no items" would make callers act on a phantom empty state."""
     if isinstance(doc, list):
         return doc
     if isinstance(doc, dict):
         for n in names:
-            if isinstance(doc.get(n), list):
-                return doc[n]
-        for v in doc.values():
-            if isinstance(v, list) and (not v or isinstance(v[0], dict)):
-                return v
-    return []
+            if n in doc and (doc[n] is None or isinstance(doc[n], list)):
+                return doc[n] or []
+    raise GovError(0, f"unrecognised list response (expected a list or one of {names})")
 
 
 def _one(doc, *names):
