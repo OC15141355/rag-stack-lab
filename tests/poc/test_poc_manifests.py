@@ -80,7 +80,7 @@ def test_memory_fits_the_quota(docs, jobs):
 
 def test_bifrost_shape(docs):
     (dep,) = by(docs, "Deployment", "poc-bifrost")
-    assert dep["spec"]["replicas"] == 2
+    assert dep["spec"]["replicas"] == 1  # T14 live: OSS replicas do not share governance state (findings doc)
     c = dep["spec"]["template"]["spec"]["containers"][0]
     assert "args" not in c and "command" not in c
     env = {e["name"] for e in c["env"]}
