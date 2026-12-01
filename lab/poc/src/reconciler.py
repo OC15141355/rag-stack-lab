@@ -77,11 +77,13 @@ def key_update(vk: dict, desired: dict, version_key: str, carry_ids: bool) -> di
     """The minimal PUT body that brings vk to `desired` (empty dict = nothing to do)."""
     body = {}
     actual_models = gov.provider_models(vk)
-    if actual_models != desired["models"]:
+    pcs_now = [pc for pc in vk.get("provider_configs") or [] if isinstance(pc, dict)]
+    keys_ok = all(gov.allows_all_keys(pc) for pc in pcs_now if pc.get("provider") in desired["models"])
+    if actual_models != desired["models"] or not keys_ok:
         by_prov = {pc.get("provider"): pc for pc in vk.get("provider_configs") or [] if isinstance(pc, dict)}
         pcs = []
         for prov in sorted(set(desired["models"]) | set(by_prov)):
-            pc = {"provider": prov, "allowed_models": desired["models"].get(prov, []), "weight": 1}
+            pc = {"provider": prov, "allowed_models": desired["models"].get(prov, []), "weight": 1, "key_ids": ["*"]}
             if carry_ids and by_prov.get(prov, {}).get("id") is not None:
                 pc["id"] = by_prov[prov]["id"]
             pcs.append(pc)

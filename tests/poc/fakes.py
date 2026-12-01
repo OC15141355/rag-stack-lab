@@ -4,6 +4,13 @@ from __future__ import annotations
 import copy
 import json
 import random
+
+
+def _stored_pc(pc):
+    """Real Bifrost v2.6 stores key_ids [\"*\"] as allow_all_keys=true (governance_virtual_key_provider_configs)."""
+    pc = dict(pc)
+    pc["allow_all_keys"] = "*" in (pc.pop("key_ids", None) or [])
+    return pc
 import time
 import urllib.parse
 import uuid
@@ -85,7 +92,7 @@ class FakeBifrost:
                 vk = {"id": vid, "name": doc["name"], "value": FAKE_PREFIX + uuid.uuid4().hex,
                       "is_active": True, "team_id": doc.get("team_id"), "metadata": dict(doc.get("metadata") or {}),
                       "expires_at": doc.get("expires_at"),
-                      "provider_configs": [{"id": random.randint(1, 10**6), **pc} for pc in doc.get("provider_configs", [])],
+                      "provider_configs": [_stored_pc({"id": random.randint(1, 10**6), **pc}) for pc in doc.get("provider_configs", [])],
                       "budgets": self._budgets(doc.get("budgets"), []), "rate_limit": self._rl(doc.get("rate_limit"), None)}
                 self.keys[vid] = vk
                 return self._resp(200, {"message": "Virtual key created successfully", "virtual_key": copy.deepcopy(vk)})
@@ -106,7 +113,7 @@ class FakeBifrost:
                     elif k == "rate_limit":
                         vk["rate_limit"] = self._rl(v, vk["rate_limit"])
                     elif k == "provider_configs":
-                        vk["provider_configs"] = [{"id": pc.get("id") or random.randint(1, 10**6), **pc} for pc in v]
+                        vk["provider_configs"] = [_stored_pc({"id": pc.get("id") or random.randint(1, 10**6), **pc}) for pc in v]
                     else:
                         vk[k] = v
                 return self._resp(200, {"message": "updated", "virtual_key": copy.deepcopy(vk)})

@@ -157,6 +157,13 @@ def rate_limit(obj: dict) -> dict:
     return rl if isinstance(rl, dict) else {}
 
 
+def allows_all_keys(pc: dict) -> bool:
+    """A provider config may use every provider key. Without this a virtual key is deny-all for that provider
+    ("no keys found for provider", found live; Phase A: empty key_ids = deny all). Bifrost stores key_ids ["*"] as
+    allow_all_keys=true."""
+    return pc.get("allow_all_keys") is True or "*" in (pc.get("key_ids") or [])
+
+
 def provider_models(vk: dict) -> dict[str, list[str]]:
     out = {}
     for pc in vk.get("provider_configs") or []:
