@@ -10,6 +10,8 @@ spec:
     - {server: https://kubernetes.default.svc, namespace: raglab-dev}
     - {server: https://kubernetes.default.svc, namespace: raglab-qa}
     - {server: https://kubernetes.default.svc, namespace: raglab-prod}
+    # Phase C PoC (temporary; remove after the PoC). Same kinds as the env apps, nothing added.
+    - {server: https://kubernetes.default.svc, namespace: raglab-poc}
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
     - {group: "", kind: ConfigMap}

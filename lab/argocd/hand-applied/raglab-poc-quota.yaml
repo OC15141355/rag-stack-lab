@@ -1,0 +1,16 @@
+# HAND-APPLIED (Phase C PoC, temporary). Caps raglab-poc on the 8 GiB lab VM (shared with Argo CD, k3s and the
+# three Phase A gateways). Not under lab/argocd/apps and not an allowed kind for project raglab, so a merge can
+# neither widen nor remove it. Every container in lab/poc sets a memory limit (required by this quota).
+# Budget: services ~3.0 GiB of limits at steady state + the two test Jobs (~0.25 GiB).
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: raglab-poc, namespace: raglab-poc}
+spec:
+  hard:
+    limits.memory: 3328Mi
+    requests.memory: 2Gi
+    requests.cpu: "2"
+    pods: "20"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+    persistentvolumeclaims: "0"

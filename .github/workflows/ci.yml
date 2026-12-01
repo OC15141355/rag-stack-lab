@@ -34,6 +34,25 @@ jobs:
         run: uv run --with pyyaml python3 lab/catalogue/generate.py --check
       - name: smoke.py copy drift
         run: scripts/sync-smoke.sh && git diff --exit-code lab/envs/base/smoke.py
+      - name: phase C - policy schema + rendered policy.json drift
+        run: uv run --with pyyaml --with jsonschema python3 scripts/poc/render_policy.py --check
+      - name: phase C - exception PR gate (ticket approved, same team, inside the team's block, under ceilings)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if git cat-file -e "origin/$BASE_REF:lab/poc/policy/policy.yaml" 2>/dev/null; then
+            git show "origin/$BASE_REF:lab/poc/policy/policy.yaml" > "$RUNNER_TEMP/base-policy.yaml"
+            # "Jira" = the fixture tickets as they are on the BASE branch: a ticket added by the PR itself is not trusted
+            mkdir -p "$RUNNER_TEMP/jira" && git archive "origin/$BASE_REF" tests/poc/fixtures/jira | tar -x -C "$RUNNER_TEMP/jira"
+            extra=""; case "$HEAD_REF" in policy-exception/*) extra="--require-exception";; esac
+            uv run --with pyyaml --with jsonschema python3 scripts/poc/jira_to_mr.py verify \
+              --base "$RUNNER_TEMP/base-policy.yaml" --head lab/poc/policy/policy.yaml \
+              --fixtures "$RUNNER_TEMP/jira/tests/poc/fixtures/jira" $extra
+          else
+            echo "base branch has no lab/poc/policy/policy.yaml yet: nothing to compare"
+          fi
       - name: helm v4.1.4 (checksum-verified; pinned in reference/platform-gitops/catalogue/platform.yaml)
         run: |
           cd "$RUNNER_TEMP"
