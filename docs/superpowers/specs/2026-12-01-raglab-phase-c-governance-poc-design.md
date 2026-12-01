@@ -28,7 +28,7 @@ proxy, policy file + reconciler, key broker, revoker, Jira→MR exception flow, 
 Grafana with team isolation, prompt-retention sizing and content access control, the real Postgres schema, a scale
 test with production-shaped data.
 Out (documented, not built): LDAP/AD federation (test at the Project against their directory), Bifrost upgrade/migration
-behaviour, NIM/GPU metrics (next GPU session), Elastic/Kibana and Neo4j (notes), production HA of Postgres/Keycloak.
+behaviour, NIM/GPU metrics: scraping via the NIMService ServiceMonitor, model/version labels, retention and long-term storage (next GPU session; page 12), Elastic/Kibana and Neo4j (notes), production HA of Postgres/Keycloak.
 
 ## 3. Architecture (namespace `raglab-poc`, Phase A lab cluster)
 
@@ -93,9 +93,9 @@ Prometheus ◀── proxy (/metrics)       jira_to_mr.py: webhook JSON → PR o
 | T10 | Team-isolated usage | team-a user (OIDC login) sees team-a usage | cannot read team-b data via dashboards, the query API, or SQL on its own data source; no-team user and two-team user land correctly; Main Org has nothing; removed-from-group user loses access within the session-refresh threshold; a heavy query is cut off by `statement_timeout` |
 | T11 | Prompt retention | content stored in the logs DB; bytes per request measured for a chat request and a 40k-token agentic-style request | team data-source role cannot read content columns; proxy/broker responses and pod logs contain no `sk-bf-` values |
 | T12 | Admin credential containment | create through broker returns the key once | broker list/usage, reconciler, revoker responses contain zero key values; revoker token cannot create; inference users cannot reach `/api` or `/metrics` |
-| T13 | Ops metrics | Prometheus scrapes via the proxy | `sum(increase(requests[10m]))` matches log rows ±2%; duplicate-sample counter 0; series count and `/metrics` bytes at 200 vs 2,000 active keys |
+| T13 | Ops metrics | Prometheus scrapes via the proxy; **a Bifrost pod restart mid-window: stored `increase()` stays correct across the counter reset** (the principle behind keeping NIM metrics, which reset on pod restart or model change) | `sum(increase(requests[10m]))` matches log rows ±2%; duplicate-sample counter 0; series count and `/metrics` bytes at 200 vs 2,000 active keys |
 | T14 | Two replicas | — | key disabled via one path stops working on **each** pod (requests sent to each pod directly); budget/limit counting compared across pods |
-| T15 | Scale | 2,000 and 10,000 keys created; policy change converges across all (time, inference p95 during the sweep); revoker cycle time; list time at 2k/10k; logs at 1M and 5M rows with production-shaped cardinality: matview refresh time, team query time, DB size; Bifrost memory | — |
+| T15 | Scale | 2,000 and 10,000 keys created; policy change converges across all (time, inference p95 during the sweep); revoker cycle time; list time at 2k/10k; logs at 1M and 3M rows (lab disk: 5.7 GB free) with production-shaped cardinality: matview refresh time, team query time, DB size; Bifrost memory | — |
 | T16 | Personal usage | user reads own usage from the broker | user A cannot read user B's |
 | T17 | Schema | real table list, columns, indexes dumped from both databases | — |
 
@@ -149,3 +149,5 @@ I11 lab safety (§3, §7); I12 verified tickets and injection safety (T8); I13 t
 M1-M7 adopted (broker enabled check, 90-day expiry + revoker heartbeat, per-subject lock, audience test, label rule,
 quota/limits/README, mock upstream).
 Owner requirement added: full prompt retention (T11, separate logs DB, content access control, sizing).
+
+Owner input (2026-12-01): the Project's NIM metrics are not stored and are lost on pod restart or model change. Cause: nothing scrapes and stores them (NIM `/v1/metrics` is in-memory by design). Answer: Prometheus scraping via the NIMService ServiceMonitor, model/version labels, retention + optional long-term store; principle tested in T13, NIM-specific on the next GPU session.
