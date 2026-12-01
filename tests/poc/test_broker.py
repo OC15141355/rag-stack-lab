@@ -161,3 +161,11 @@ def test_http_handler_rejects_query_params(env):
         def __init__(self):
             self.headers = {"Authorization": bearer(sub="alice")}
     assert H().route("GET", "/usage", {"sub": ["bob"]}, b"")[0] == 400
+
+
+def test_created_key_allows_all_provider_keys(env):
+    """Found live: without key_ids every chat fails with "no keys found for provider"."""
+    fake, b, _ = env
+    out = b.create(bearer(sub="kid"), {"label": "x"})
+    pcs = fake.keys[out["id"]]["provider_configs"]
+    assert pcs and all(gov.allows_all_keys(pc) for pc in pcs)

@@ -27,7 +27,7 @@ def add_key(fake, broker_gov, team="team-a", tier="standard", sub="s1", label="k
     tid = next(t["id"] for t in fake.teams.values() if t["name"] == team)
     return broker_gov.create_key({
         "name": gov.key_name(team, tier, sub, label), "team_id": tid,
-        "provider_configs": [{"provider": p, "allowed_models": m, "weight": 1}
+        "provider_configs": [{"provider": p, "allowed_models": m, "weight": 1, "key_ids": ["*"]}
                              for p, m in (models or {"mock-upstream": ["mock/small"], "nvidia-hosted": ["chat/nemotron"]}).items()],
         "budgets": [{"max_limit": 5.0, "reset_duration": "1M"}],
         "rate_limit": {"request_max_limit": 120, "request_reset_duration": "1m", "token_max_limit": 200000,
@@ -242,3 +242,20 @@ def test_unmanaged_keys_untouched(env):
     other = bg.create_key({"name": "someone-else", "metadata": {"owner_sub": "x"}})
     r.sweep()
     assert not any(other["id"] in u for m, u, _ in fake.mutating_calls() if m == "PUT")
+
+
+def test_key_without_allow_all_keys_is_repaired(env):
+    """Found live: a provider config with no key_ids is deny-all ("no keys found for provider")."""
+    fake, r, _, bg = env
+    r.sweep()
+    k = add_key(fake, bg)
+    for pc in fake.keys[k["id"]]["provider_configs"]:
+        pc["allow_all_keys"] = False
+    r.sweep()
+    pcs = fake.keys[k["id"]]["provider_configs"]
+    assert pcs and all(gov.allows_all_keys(pc) for pc in pcs)
+    put = [c for c in fake.calls if c[0] == "PUT" and k["id"] in c[1] and "provider_configs" in c[2]]
+    assert put and all(pc.get("key_ids") == ["*"] for pc in put[-1][2]["provider_configs"])
+    n = len(fake.mutating_calls())
+    r.sweep()
+    assert len(fake.mutating_calls()) == n  # converged: no repeat PUT

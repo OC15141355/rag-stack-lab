@@ -111,7 +111,7 @@ class Broker:
                 "name": gov.key_name(team, tier, sub, label),
                 "description": "self-service key (poc broker)",
                 "team_id": teams[team]["id"],
-                "provider_configs": [{"provider": prov, "allowed_models": ms, "weight": 1}
+                "provider_configs": [{"provider": prov, "allowed_models": ms, "weight": 1, "key_ids": ["*"]}
                                      for prov, ms in desired["models"].items()],
                 "budgets": [{"max_limit": float(desired["budget"]["max_usd"]), "reset_duration": desired["budget"]["reset"]}],
                 "rate_limit": pol.bifrost_rate_limit(desired["rate_limit"]),
