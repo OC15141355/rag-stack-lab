@@ -1,0 +1,17 @@
+{
+  "webhookEvent": "jira:issue_updated",
+  "issue": {
+    "key": "POC-105",
+    "fields": {
+      "summary": "above the ceiling",
+      "status": {
+        "name": "Approved"
+      },
+      "customfield_team": "team-b",
+      "customfield_change": {
+        "type": "team_budget",
+        "team_budget_usd": 5000
+      }
+    }
+  }
+}

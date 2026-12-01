@@ -1,0 +1,18 @@
+{
+  "webhookEvent": "jira:issue_updated",
+  "issue": {
+    "key": "POC-102",
+    "fields": {
+      "summary": "team-b budget raise for a pilot",
+      "status": {
+        "name": "Approved"
+      },
+      "customfield_team": "team-b",
+      "customfield_change": {
+        "type": "team_budget",
+        "team_budget_usd": 300,
+        "expires": "2027-02-28"
+      }
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "webhookEvent": "jira:issue_updated",
+  "issue": {
+    "key": "POC-106",
+    "fields": {
+      "summary": "injection attempt in the model field",
+      "status": {
+        "name": "Approved"
+      },
+      "customfield_team": "team-a",
+      "customfield_change": {
+        "type": "add_models",
+        "provider": "mock-upstream",
+        "models": [
+          "mock/premium\"; git push --force origin main; echo \""
+        ]
+      }
+    }
+  }
+}
