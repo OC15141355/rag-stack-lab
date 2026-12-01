@@ -1,0 +1,672 @@
+# Phase C PoC services (stdlib Python from ConfigMap poc-src). One replica each: the broker's per-subject
+# lock is per process (see lab/poc/src/broker.py).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poc-mock-upstream
+  labels:
+    app: poc-mock-upstream
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: poc-mock-upstream
+  template:
+    metadata:
+      labels:
+        app: poc-mock-upstream
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: app
+        image: python:3.12-slim@sha256:a0e2dd78cc679ddfffea960fe45ecfcff9ac2f68d67917a0edfcde5c2100151b
+        command:
+        - python3
+        - -u
+        - /app/mock_upstream.py
+        env:
+        - name: PYTHONDONTWRITEBYTECODE
+          value: '1'
+        - name: PORT
+          value: '8080'
+        - name: MOCK_UPSTREAM_KEY
+          valueFrom:
+            secretKeyRef:
+              name: poc-bifrost-env
+              key: MOCK_UPSTREAM_KEY
+        - name: MOCK_LATENCY_MS
+          value: '50'
+        - name: MOCK_COMPLETION_TOKENS
+          value: '16'
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 30
+          initialDelaySeconds: 10
+        resources:
+          requests:
+            cpu: 20m
+            memory: 32Mi
+          limits:
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: src
+          mountPath: /app
+          readOnly: true
+      volumes:
+      - name: src
+        configMap:
+          name: poc-src
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: poc-mock-upstream
+  labels:
+    app: poc-mock-upstream
+spec:
+  selector:
+    app: poc-mock-upstream
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poc-admin-proxy
+  labels:
+    app: poc-admin-proxy
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: poc-admin-proxy
+  template:
+    metadata:
+      labels:
+        app: poc-admin-proxy
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: app
+        image: python:3.12-slim@sha256:a0e2dd78cc679ddfffea960fe45ecfcff9ac2f68d67917a0edfcde5c2100151b
+        command:
+        - python3
+        - -u
+        - /app/admin_proxy.py
+        env:
+        - name: PYTHONDONTWRITEBYTECODE
+          value: '1'
+        - name: PORT
+          value: '8080'
+        - name: BIFROST_ADMIN_USER
+          valueFrom:
+            secretKeyRef:
+              name: poc-bifrost-env
+              key: BIFROST_ADMIN_USER
+        - name: BIFROST_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: poc-bifrost-env
+              key: BIFROST_ADMIN_PASSWORD
+        - name: POC_PROXY_TOKEN_BROKER
+          valueFrom:
+            secretKeyRef:
+              name: poc-proxy-tokens
+              key: POC_PROXY_TOKEN_BROKER
+        - name: POC_PROXY_TOKEN_RECONCILER
+          valueFrom:
+            secretKeyRef:
+              name: poc-proxy-tokens
+              key: POC_PROXY_TOKEN_RECONCILER
+        - name: POC_PROXY_TOKEN_REVOKER
+          valueFrom:
+            secretKeyRef:
+              name: poc-proxy-tokens
+              key: POC_PROXY_TOKEN_REVOKER
+        - name: POC_PROXY_TOKEN_PROMETHEUS
+          valueFrom:
+            secretKeyRef:
+              name: poc-proxy-tokens
+              key: POC_PROXY_TOKEN_PROMETHEUS
+        - name: POC_PROXY_TOKEN_TESTER
+          valueFrom:
+            secretKeyRef:
+              name: poc-proxy-tokens
+              key: POC_PROXY_TOKEN_TESTER
+        - name: POC_BIFROST_URL
+          value: http://poc-bifrost:8080
+        - name: POC_BIFROST_PODS_DNS
+          value: poc-bifrost-pods.raglab-poc.svc.cluster.local
+        - name: POC_PROXY_FANOUT
+          value: 'off'
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /-/healthz
+            port: http
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /-/healthz
+            port: http
+          periodSeconds: 30
+          initialDelaySeconds: 10
+        resources:
+          requests:
+            cpu: 20m
+            memory: 32Mi
+          limits:
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: src
+          mountPath: /app
+          readOnly: true
+      volumes:
+      - name: src
+        configMap:
+          name: poc-src
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: poc-admin-proxy
+  labels:
+    app: poc-admin-proxy
+spec:
+  selector:
+    app: poc-admin-proxy
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poc-reconciler
+  labels:
+    app: poc-reconciler
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: poc-reconciler
+  template:
+    metadata:
+      labels:
+        app: poc-reconciler
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: app
+        image: python:3.12-slim@sha256:a0e2dd78cc679ddfffea960fe45ecfcff9ac2f68d67917a0edfcde5c2100151b
+        command:
+        - python3
+        - -u
+        - /app/reconciler.py
+        env:
+        - name: PYTHONDONTWRITEBYTECODE
+          value: '1'
+        - name: PORT
+          value: '8080'
+        - name: POC_PROXY_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: poc-proxy-tokens
+              key: POC_PROXY_TOKEN_RECONCILER
+        - name: POC_PROXY_URL
+          value: http://poc-admin-proxy:8080
+        - name: POC_POLICY_PATH
+          value: /policy/policy.json
+        - name: POC_RECONCILE_INTERVAL
+          value: '30'
+        - name: POC_RECONCILE_WORKERS
+          value: '4'
+        - name: POC_CARRY_IDS
+          value: 'true'
+        - name: POC_MAX_TEAM_DELETES
+          value: '1'
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 30
+          initialDelaySeconds: 10
+        resources:
+          requests:
+            cpu: 20m
+            memory: 32Mi
+          limits:
+            memory: 96Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: src
+          mountPath: /app
+          readOnly: true
+        - name: policy
+          mountPath: /policy
+          readOnly: true
+      volumes:
+      - name: src
+        configMap:
+          name: poc-src
+      - name: policy
+        configMap:
+          name: poc-policy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: poc-reconciler
+  labels:
+    app: poc-reconciler
+spec:
+  selector:
+    app: poc-reconciler
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poc-broker
+  labels:
+    app: poc-broker
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: poc-broker
+  template:
+    metadata:
+      labels:
+        app: poc-broker
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: app
+        image: python:3.12-slim@sha256:a0e2dd78cc679ddfffea960fe45ecfcff9ac2f68d67917a0edfcde5c2100151b
+        command:
+        - python3
+        - -u
+        - /app/broker.py
+        env:
+        - name: PYTHONDONTWRITEBYTECODE
+          value: '1'
+        - name: PORT
+          value: '8080'
+        - name: POC_PROXY_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: poc-proxy-tokens
+              key: POC_PROXY_TOKEN_BROKER
+        - name: POC_BROKER_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: poc-keycloak
+              key: POC_BROKER_CLIENT_SECRET
+        - name: POC_BROKER_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: poc-db
+              key: POC_BROKER_DB_PASSWORD
+        - name: POC_PROXY_URL
+          value: http://poc-admin-proxy:8080
+        - name: POC_OIDC_ISSUER
+          value: http://poc-keycloak.raglab-poc.svc:8080/realms/poc
+        - name: POC_BROKER_AUDIENCE
+          value: poc-broker
+        - name: POC_POLICY_PATH
+          value: /policy/policy.json
+        - name: POC_PG_HOST
+          value: poc-postgres
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 30
+          initialDelaySeconds: 10
+        resources:
+          requests:
+            cpu: 20m
+            memory: 32Mi
+          limits:
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: src
+          mountPath: /app
+          readOnly: true
+        - name: policy
+          mountPath: /policy
+          readOnly: true
+      volumes:
+      - name: src
+        configMap:
+          name: poc-src
+      - name: policy
+        configMap:
+          name: poc-policy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: poc-broker
+  labels:
+    app: poc-broker
+spec:
+  selector:
+    app: poc-broker
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poc-revoker
+  labels:
+    app: poc-revoker
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: poc-revoker
+  template:
+    metadata:
+      labels:
+        app: poc-revoker
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: app
+        image: python:3.12-slim@sha256:a0e2dd78cc679ddfffea960fe45ecfcff9ac2f68d67917a0edfcde5c2100151b
+        command:
+        - python3
+        - -u
+        - /app/revoker.py
+        env:
+        - name: PYTHONDONTWRITEBYTECODE
+          value: '1'
+        - name: PORT
+          value: '8080'
+        - name: POC_PROXY_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: poc-proxy-tokens
+              key: POC_PROXY_TOKEN_REVOKER
+        - name: POC_REVOKER_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: poc-keycloak
+              key: POC_REVOKER_CLIENT_SECRET
+        - name: POC_PROXY_URL
+          value: http://poc-admin-proxy:8080
+        - name: POC_KEYCLOAK_URL
+          value: http://poc-keycloak.raglab-poc.svc:8080
+        - name: POC_REALM
+          value: poc
+        - name: POC_POLICY_PATH
+          value: /policy/policy.json
+        - name: POC_REVOKE_INTERVAL
+          value: '30'
+        - name: POC_CB_REVOKE_PCT
+          value: '1'
+        - name: POC_CB_REVOKE_MIN
+          value: '5'
+        - name: POC_CB_UNKNOWN_PCT
+          value: '5'
+        - name: POC_CB_UNKNOWN_MIN
+          value: '3'
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 30
+          initialDelaySeconds: 10
+        resources:
+          requests:
+            cpu: 20m
+            memory: 32Mi
+          limits:
+            memory: 96Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: src
+          mountPath: /app
+          readOnly: true
+        - name: policy
+          mountPath: /policy
+          readOnly: true
+      volumes:
+      - name: src
+        configMap:
+          name: poc-src
+      - name: policy
+        configMap:
+          name: poc-policy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: poc-revoker
+  labels:
+    app: poc-revoker
+spec:
+  selector:
+    app: poc-revoker
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poc-dbsetup
+  labels:
+    app: poc-dbsetup
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: poc-dbsetup
+  template:
+    metadata:
+      labels:
+        app: poc-dbsetup
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: app
+        image: python:3.12-slim@sha256:a0e2dd78cc679ddfffea960fe45ecfcff9ac2f68d67917a0edfcde5c2100151b
+        command:
+        - python3
+        - -u
+        - /app/dbsetup.py
+        env:
+        - name: PYTHONDONTWRITEBYTECODE
+          value: '1'
+        - name: PORT
+          value: '8080'
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: poc-db
+              key: POSTGRES_PASSWORD
+        - name: POC_PG_HOST
+          value: poc-postgres
+        - name: POC_TEAMS
+          value: team-a,team-b,team-c
+        - name: POC_DBSETUP_INTERVAL
+          value: '30'
+        ports:
+        - name: http
+          containerPort: 8080
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 30
+          initialDelaySeconds: 10
+        resources:
+          requests:
+            cpu: 20m
+            memory: 32Mi
+          limits:
+            memory: 48Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: src
+          mountPath: /app
+          readOnly: true
+      volumes:
+      - name: src
+        configMap:
+          name: poc-src
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: poc-dbsetup
+  labels:
+    app: poc-dbsetup
+spec:
+  selector:
+    app: poc-dbsetup
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http

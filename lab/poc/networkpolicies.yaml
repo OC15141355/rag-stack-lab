@@ -1,0 +1,476 @@
+# Default deny (ingress + egress) for the whole namespace, then explicit allows (container ports).
+# - Bifrost's port (incl. /api and /metrics) is reachable only from the admin proxy; users reach /v1 only via
+#   Traefik, whose IngressRoute routes /v1 only. The test runner may reach each pod directly (per-pod checks).
+# - poc-revoker-keycloak stops applying when the revoker pod carries label poc-kc-block (T6 "Keycloak unreachable":
+#   kubectl -n raglab-poc label pod -l app=poc-revoker poc-kc-block=1 ; remove with poc-kc-block-).
+# - poc-user-probe (the T12 "inference user" Job) may reach only Traefik.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-default-deny
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-dns
+spec:
+  podSelector: {}
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - port: 53
+      protocol: UDP
+    - port: 53
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-bifrost
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-bifrost
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: poc-admin-proxy
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+    - podSelector:
+        matchLabels:
+          app: poc-tests
+    ports:
+    - port: 8080
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-postgres
+    ports:
+    - port: 5432
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-mock-upstream
+    ports:
+    - port: 8080
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 100.64.0.0/10
+        - 169.254.0.0/16
+    ports:
+    - port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-mock-upstream
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-mock-upstream
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: poc-bifrost
+    - podSelector:
+        matchLabels:
+          app: poc-prometheus
+    ports:
+    - port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-admin-proxy
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-admin-proxy
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: poc-broker
+    - podSelector:
+        matchLabels:
+          app: poc-reconciler
+    - podSelector:
+        matchLabels:
+          app: poc-revoker
+    - podSelector:
+        matchLabels:
+          app: poc-prometheus
+    - podSelector:
+        matchLabels:
+          app: poc-tests
+    ports:
+    - port: 8080
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-bifrost
+    ports:
+    - port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-reconciler
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-reconciler
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: poc-prometheus
+    - podSelector:
+        matchLabels:
+          app: poc-tests
+    ports:
+    - port: 8080
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-admin-proxy
+    ports:
+    - port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-broker
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-broker
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: poc-prometheus
+    - podSelector:
+        matchLabels:
+          app: poc-tests
+    ports:
+    - port: 8080
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-admin-proxy
+    - podSelector:
+        matchLabels:
+          app: poc-keycloak
+    ports:
+    - port: 8080
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-postgres
+    ports:
+    - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-revoker
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-revoker
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: poc-prometheus
+    - podSelector:
+        matchLabels:
+          app: poc-tests
+    ports:
+    - port: 8080
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-admin-proxy
+    ports:
+    - port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-revoker-keycloak
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-revoker
+    matchExpressions:
+    - key: poc-kc-block
+      operator: DoesNotExist
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-keycloak
+    ports:
+    - port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-dbsetup
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-dbsetup
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: poc-tests
+    ports:
+    - port: 8080
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-postgres
+    ports:
+    - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-postgres
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-postgres
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: poc-bifrost
+    - podSelector:
+        matchLabels:
+          app: poc-dbsetup
+    - podSelector:
+        matchLabels:
+          app: poc-broker
+    - podSelector:
+        matchLabels:
+          app: poc-grafana
+    - podSelector:
+        matchLabels:
+          app: poc-tests
+    ports:
+    - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-keycloak
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-keycloak
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: poc-broker
+    - podSelector:
+        matchLabels:
+          app: poc-revoker
+    - podSelector:
+        matchLabels:
+          app: poc-grafana
+    - podSelector:
+        matchLabels:
+          app: poc-tests
+    ports:
+    - port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-prometheus
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-prometheus
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: poc-grafana
+    - podSelector:
+        matchLabels:
+          app: poc-tests
+    ports:
+    - port: 9090
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-admin-proxy
+    - podSelector:
+        matchLabels:
+          app: poc-reconciler
+    - podSelector:
+        matchLabels:
+          app: poc-revoker
+    - podSelector:
+        matchLabels:
+          app: poc-broker
+    - podSelector:
+        matchLabels:
+          app: poc-mock-upstream
+    ports:
+    - port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-grafana
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-grafana
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: poc-tests
+    ports:
+    - port: 3000
+    - port: 8081
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-keycloak
+    ports:
+    - port: 8080
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-postgres
+    ports:
+    - port: 5432
+  - to:
+    - podSelector:
+        matchLabels:
+          app: poc-prometheus
+    ports:
+    - port: 9090
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-tests
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-tests
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - podSelector: {}
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+    ports:
+    - port: 8000
+    - port: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: poc-user-probe
+spec:
+  podSelector:
+    matchLabels:
+      app: poc-user-probe
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+    ports:
+    - port: 8000
+    - port: 80

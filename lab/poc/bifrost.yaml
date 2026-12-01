@@ -1,0 +1,66 @@
+# Bifrost-poc: two replicas on shared Postgres stores (config: bifrost_config, logs: bifrost_logs, content ON).
+# config.json declares providers + auth + pricing only; it has NO governance.virtual_keys, so user keys live
+# only in the config store via the API and survive restarts (source_of_truth: split).
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: poc-bifrost, labels: {app: poc-bifrost}}
+spec:
+  replicas: 2
+  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}
+  selector: {matchLabels: {app: poc-bifrost}}
+  template:
+    metadata: {labels: {app: poc-bifrost}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: bifrost
+          image: maximhq/bifrost:v2.6.0@sha256:5968d007ba4f74ee01bc4ceb071decb9927a0b7bb43dbb9072208f75e2d522e3
+          env:
+            - {name: APP_HOST, value: "0.0.0.0"}
+            - {name: APP_PORT, value: "8080"}
+            - {name: APP_DIR, value: /app/data}
+            - {name: LOG_LEVEL, value: info}
+            - name: BIFROST_PG_PASSWORD
+              valueFrom: {secretKeyRef: {name: poc-db, key: BIFROST_DB_PASSWORD}}
+          envFrom: [{secretRef: {name: poc-bifrost-env}}]
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /health, port: http}, initialDelaySeconds: 10, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /health, port: http}, initialDelaySeconds: 60, periodSeconds: 20, failureThreshold: 6}
+          resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 448Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: data, mountPath: /app/data}
+            - {name: config, mountPath: /app/data/config.json, subPath: config.json, readOnly: true}
+      volumes:
+        - {name: data, emptyDir: {sizeLimit: 256Mi}}
+        - {name: config, configMap: {name: poc-bifrost-config}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: poc-bifrost, labels: {app: poc-bifrost}}
+spec:
+  selector: {app: poc-bifrost}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+# Headless: one A record per ready pod. Used by the admin proxy (per-pod /metrics target check, optional PUT
+# fan-out), by Prometheus (dns_sd) and by the tests (requests sent to each pod directly, T3/T6/T14).
+apiVersion: v1
+kind: Service
+metadata: {name: poc-bifrost-pods, labels: {app: poc-bifrost}}
+spec:
+  clusterIP: None
+  selector: {app: poc-bifrost}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+# Inference for users goes through Traefik and only /v1 is routed; /api and /metrics are not.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata: {name: poc-bifrost-v1}
+spec:
+  entryPoints: [web]
+  routes:
+    - match: Host(`raglab-poc.lab`) && PathPrefix(`/v1`)
+      kind: Rule
+      services: [{name: poc-bifrost, port: 8080}]
