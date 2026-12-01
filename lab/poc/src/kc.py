@@ -40,12 +40,15 @@ class Keycloak:
             self._tok, self._exp = d["access_token"], time.time() + float(d.get("expires_in", 60))
             return self._tok
 
-    def get(self, path: str, query: dict | None = None):
+    def _get_raw(self, path: str, query: dict | None = None):
         url = f"{self.base}/admin/realms/{self.realm}{path}" + ("?" + urllib.parse.urlencode(query) if query else "")
         try:
-            r = self.http("GET", url, headers={"Authorization": f"Bearer {self.token()}"}, timeout=15)
+            return self.http("GET", url, headers={"Authorization": f"Bearer {self.token()}"}, timeout=15)
         except OSError as e:
             raise KcError(f"GET {path} failed: {type(e).__name__}") from e
+
+    def get(self, path: str, query: dict | None = None):
+        r = self._get_raw(path, query)
         if r.status != 200:
             raise KcError(f"GET {path} status {r.status}")
         try:
@@ -95,3 +98,25 @@ class Keycloak:
         if not isinstance(d, dict):
             raise KcError("brute-force status: expected an object")
         return d
+
+    def permanent_lockout(self) -> bool:
+        """Realm setting: only with permanent lockout does Keycloak set enabled=false on a brute-force-locked user."""
+        d = self.get("")
+        if not isinstance(d, dict) or "permanentLockout" not in d:
+            raise KcError("realm representation without permanentLockout")
+        return d["permanentLockout"] is True
+
+    def user_exists(self, user_id: str) -> bool:
+        """True on 200, False only on 404; anything else raises (fail safe)."""
+        r = self._get_raw(f"/users/{urllib.parse.quote(user_id, safe='')}")
+        if r.status == 404:
+            return False
+        if r.status == 200:
+            return True
+        raise KcError(f"GET user status {r.status}")
+
+    def user_groups(self, user_id: str) -> list[str]:
+        gs = self.get(f"/users/{urllib.parse.quote(user_id, safe='')}/groups", {"briefRepresentation": "true"})
+        if not isinstance(gs, list):
+            raise KcError("user groups: expected a list")
+        return [g["name"] for g in gs]

@@ -266,3 +266,74 @@ class FakeKeycloak:
     def brute_force(self, uid):
         self._check()
         return {"disabled": uid in self.locked, "numFailures": 5 if uid in self.locked else 0}
+
+    permanent = False
+
+    def permanent_lockout(self):
+        self._check()
+        return self.permanent
+
+    def user_exists(self, uid):
+        self._check()
+        return uid in self.users
+
+    def user_groups(self, uid):
+        self._check()
+        return sorted(n for n, g in self.groups_.items() if uid in self.members[g])
+
+
+class FakeKeycloakHttp:
+    """HTTP-level Keycloak admin API (enough for kc.Keycloak), with a hook called after each /users page."""
+
+    def __init__(self, permanent_lockout=False):
+        self.users: dict[str, dict] = {}
+        self.groups = {"team-a": "g-a", "team-b": "g-b", "team-c": "g-c"}
+        self.members: dict[str, set] = {g: set() for g in self.groups.values()}
+        self.locked: set = set()
+        self.permanent = permanent_lockout
+        self.after_users_page = None
+        self.hide_from_members: set = set()
+
+    def add(self, uid, team="team-a", enabled=True):
+        self.users[uid] = {"id": uid, "username": uid, "enabled": enabled}
+        if team:
+            self.members[self.groups[team]].add(uid)
+
+    def __call__(self, method, url, headers=None, body=None, timeout=None):
+        u = urllib.parse.urlsplit(url)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        r = lambda s, o: poclib.HttpResponse(s, {"content-type": "application/json"}, json.dumps(o).encode())  # noqa: E731
+        p = u.path
+        if p.endswith("/protocol/openid-connect/token"):
+            return r(200, {"access_token": "t", "expires_in": 300})
+        base = "/admin/realms/poc"
+        if p == base:
+            return r(200, {"realm": "poc", "permanentLockout": self.permanent, "bruteForceProtected": True})
+        if p == base + "/users/count":
+            return r(200, len(self.users))
+        if p == base + "/users":
+            first, mx = int(q.get("first", 0)), int(q.get("max", 100))
+            page = [dict(self.users[k]) for k in sorted(self.users, key=lambda i: self.users[i]["username"])][first:first + mx]
+            if self.after_users_page:
+                self.after_users_page(first)
+            return r(200, page)
+        if p.startswith(base + "/users/"):
+            rest = p[len(base + "/users/"):].split("/")
+            uid = rest[0]
+            if uid not in self.users:
+                return r(404, {"error": "User not found"})
+            if len(rest) == 1:
+                return r(200, dict(self.users[uid]))
+            if rest[1] == "groups":
+                return r(200, [{"id": g, "name": n} for n, g in self.groups.items() if uid in self.members[g]])
+        if p == base + "/groups":
+            return r(200, [{"id": g, "name": n} for n, g in self.groups.items()])
+        if p.startswith(base + "/groups/") and p.endswith("/members"):
+            gid = p.split("/")[-2]
+            first, mx = int(q.get("first", 0)), int(q.get("max", 100))
+            ms = sorted(m for m in self.members.get(gid, set()) if m not in self.hide_from_members)
+            return r(200, [{"id": m} for m in ms[first:first + mx]])
+        if p.startswith(base + "/attack-detection/brute-force/users/"):
+            uid = p.rsplit("/", 1)[1]
+            return r(200, {"disabled": uid in self.locked, "numFailures": 5 if uid in self.locked else 0})
+        return r(404, {"error": "no route"})

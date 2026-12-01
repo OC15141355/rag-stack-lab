@@ -1,14 +1,17 @@
 """Revoker: disables keys of disabled, deleted and moved Keycloak users (stdlib only).
 
 Each cycle pages all realm users once (+ the team groups' members) and diffs against key owners.
- - deleted user (owner unknown)            -> disable
- - user enabled=false, not brute-force-locked -> disable;  locked by brute force -> skip (counted)
- - user no longer in the key's team group  -> disable (mover; the user re-issues a key in the new team)
-Fail safe: any Keycloak/policy error aborts the cycle with no action. Circuit breaker: no action if more than
+ - deleted user (owner unknown)            -> disable, only after GET /users/{id} returns 404
+ - user enabled=false                       -> disable; if the realm uses PERMANENT lockout (where Keycloak itself
+                                               sets enabled=false) and brute-force status says locked -> skip
+ - user no longer in the key's team group  -> disable (mover), only after the user's own group list confirms it
+Fail safe: any Keycloak/policy error aborts the cycle with no action; a policy group missing in Keycloak is an
+error (otherwise every member would look moved); a per-user re-check that disagrees with the paged listing (page
+shift) drops the action. Circuit breaker: no action if more than
 max(POC_CB_UNKNOWN_MIN, 5%) of key owners are unknown, or if the cycle would disable more than
 max(POC_CB_REVOKE_MIN, 1%) of active managed keys. The absolute floors exist so a lab with a handful of keys can
 still revoke one; at the Project's scale the percentages dominate. Heartbeat metric:
-revoker_last_success_timestamp_seconds.
+revoker_last_success_timestamp_seconds (ok cycles only); revoker_consecutive_breaker_trips counts trips in a row.
 """
 from __future__ import annotations
 
@@ -31,7 +34,9 @@ for n, k, h in [("revoker_cycles_total", "counter", "Cycles by outcome (ok, keyc
                 ("revoker_last_success_timestamp_seconds", "gauge", "Heartbeat: end of the last cycle that completed"),
                 ("revoker_last_cycle_seconds", "gauge", "Duration of the last completed cycle"),
                 ("revoker_users", "gauge", "Realm users seen in the last cycle"),
-                ("revoker_keys_active_managed", "gauge", "Active managed keys seen in the last cycle")]:
+                ("revoker_keys_active_managed", "gauge", "Active managed keys seen in the last cycle"),
+                ("revoker_consecutive_breaker_trips", "gauge", "Breaker trips in a row (0 after an ok cycle)"),
+                ("revoker_unconfirmed_total", "counter", "Planned actions dropped because a per-user re-check disagreed")]:
     METRICS.declare(n, k, h)
 
 
@@ -47,10 +52,13 @@ class Revoker:
         METRICS.inc("revoker_cycles_total", outcome=outcome)
         self.status["cycles"] += 1
         self.status["last"] = res
-        if outcome in ("ok", "breaker_unknown", "breaker_revoke"):
+        if outcome == "ok":   # heartbeat = a cycle that could act; a tripped breaker is not health
             METRICS.set("revoker_last_success_timestamp_seconds", time.time())
             METRICS.set("revoker_last_cycle_seconds", time.time() - t0)
+            METRICS.set("revoker_consecutive_breaker_trips", 0)
             self.status["last_success"] = res
+        elif outcome.startswith("breaker_"):
+            METRICS.set("revoker_consecutive_breaker_trips", METRICS.get("revoker_consecutive_breaker_trips") + 1)
         poclib.log("revoker_cycle", **{k: v for k, v in res.items() if k != "actions"},
                    actions=len(res.get("actions", [])))
         return res
@@ -58,19 +66,20 @@ class Revoker:
     def plan(self, p: dict) -> tuple[list[tuple[dict, str]], dict]:
         """Read-only part of a cycle. Raises KcError/GovError; returns (planned disables, info)."""
         users = self.kc.all_users()
+        permanent = self.kc.permanent_lockout()
         gids = self.kc.groups()
         member_teams: dict[str, set] = {}
         for team, t in p["teams"].items():
             gid = gids.get(t.get("group", team))
-            if gid is None:
-                continue  # no such group (yet): nobody is a member
+            if gid is None:   # a missing group would make every member look "moved"
+                raise kclib.KcError(f"policy group {t.get('group', team)} not found in Keycloak")
             for m in self.kc.group_members(gid):
                 member_teams.setdefault(m["id"], set()).add(team)
         keys = [k for k in self.g.list_keys() if gov.is_managed(k) and gov.is_active(k)]
         owners = {gov.identity(k)["owner_sub"] for k in keys}
         unknown = {o for o in owners if o not in users}
         info = {"users": len(users), "active_managed_keys": len(keys), "owners": len(owners), "unknown_owners": len(unknown),
-                "lockouts_skipped": 0}
+                "lockouts_skipped": 0, "unconfirmed": 0, "permanent_lockout": permanent}
         planned, bf_cache = [], {}
         for k in keys:
             ident = gov.identity(k)
@@ -80,9 +89,9 @@ class Revoker:
                 planned.append((k, "deleted"))
                 continue
             if u.get("enabled") is False:
-                if sub not in bf_cache:
+                if permanent and sub not in bf_cache:
                     bf_cache[sub] = self.kc.brute_force(sub)
-                if bf_cache[sub].get("disabled") is True:
+                if permanent and bf_cache[sub].get("disabled") is True:
                     info["lockouts_skipped"] += 1
                     continue
                 planned.append((k, "disabled"))
@@ -90,6 +99,33 @@ class Revoker:
             if ident["team"] not in member_teams.get(sub, set()):
                 planned.append((k, "moved"))
         return planned, info
+
+    def confirm(self, p: dict, planned: list[tuple[dict, str]], info: dict) -> list[tuple[dict, str]]:
+        """Per-user re-check of what the paged listing implied (a page shift can hide a user): "deleted" needs
+        GET /users/{id} == 404, "moved" needs the user's own group list to lack the key's team group.
+        Any other answer drops the action; any Keycloak error raises (no action this cycle)."""
+        out, exists, groups = [], {}, {}
+        for k, reason in planned:
+            ident = gov.identity(k)
+            sub = ident["owner_sub"]
+            if reason == "deleted":
+                if sub not in exists:
+                    exists[sub] = self.kc.user_exists(sub)
+                ok = exists[sub] is False
+            elif reason == "moved":
+                if sub not in groups:
+                    groups[sub] = set(self.kc.user_groups(sub))
+                team = p["teams"].get(ident["team"], {})
+                ok = team.get("group", ident["team"]) not in groups[sub]
+            else:
+                ok = True
+            if ok:
+                out.append((k, reason))
+            else:
+                info["unconfirmed"] += 1
+                METRICS.inc("revoker_unconfirmed_total", reason=reason)
+                poclib.log("revoker_unconfirmed", key_id=k.get("id"), reason=reason)
+        return out
 
     def cycle(self) -> dict:
         t0 = time.time()
@@ -113,6 +149,10 @@ class Revoker:
         if info["unknown_owners"] > unknown_limit:
             METRICS.inc("revoker_breaker_trips_total", kind="unknown_owners")
             return self._finish("breaker_unknown", t0, limit=unknown_limit, planned=len(planned), **info)
+        try:
+            planned = self.confirm(p, planned, info)
+        except kclib.KcError as e:
+            return self._finish("keycloak_error", t0, error=str(e)[:200])
         revoke_limit = max(self.revoke_min, math.floor(info["active_managed_keys"] * self.revoke_pct / 100))
         if len(planned) > revoke_limit:
             METRICS.inc("revoker_breaker_trips_total", kind="revoke_volume")

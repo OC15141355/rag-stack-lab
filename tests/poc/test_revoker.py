@@ -50,6 +50,7 @@ def test_disabled_deleted_moved(env):
 
 def test_bruteforce_lockout_does_not_revoke(env):
     fake, kc, r, key = env
+    kc.permanent = True   # only with permanent lockout does Keycloak flip enabled=false for a locked user
     kc.add("locked", "team-a", enabled=False)
     kc.locked.add("locked")
     kid = key("locked")
