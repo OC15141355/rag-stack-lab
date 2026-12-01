@@ -5,7 +5,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: {name: poc-bifrost, labels: {app: poc-bifrost}}
 spec:
-  replicas: 2
+  replicas: 1   # T14 (live, 2026-12-02): OSS Bifrost replicas do not share governance state; see docs/raglab-phase-c-findings.md
   strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}
   selector: {matchLabels: {app: poc-bifrost}}
   template:
