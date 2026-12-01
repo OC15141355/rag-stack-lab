@@ -1,122 +1,151 @@
 # raglab Phase C: gateway governance and observability proof of concept
 
-Date: 2026-12-01 · Status: rev 2 (research folded in; pre-review) · Research: `docs/research/2026-12-01-bifrost-governance-observability-research.md`
+Date: 2026-12-01 · Status: **rev 3** (research + devil's advocate + prompt-retention requirement; triage in §9)
+Research: `docs/research/2026-12-01-bifrost-governance-observability-research.md`,
+`docs/research/2026-11-29-bifrost-gateway-research.md`, live tests `docs/research/2026-11-29-bifrost-live-tests.md`.
 
-## 1. Why
+## 1. Why, and what is being tested
 
-The Project must choose how Bifrost is operated for ~7,000-10,000+ users, each holding several keys (chat portal,
-OpenCode, Cline, scripts): roughly 20,000-50,000 virtual keys with constant joiners, leavers and rotations.
+The Project must choose how Bifrost is operated for ~7,000-10,000+ users holding several keys each (chat portal,
+OpenCode, Cline, scripts): ~20,000-50,000 virtual keys, constant joiners/movers/leavers, and **full prompt and response
+retention**.
 
-- **Option A (owner's first idea):** every key through Jira → GitLab pipeline → Bifrost API; Grafana on Bifrost's
-  Postgres behind Keycloak.
-- **Option B (team's proposal):** Bifrost Enterprise as a portal: Keycloak SSO, fine-grained RBAC, users self-serve
-  keys; Grafana as "another set of metrics".
-- **Option C (hypothesis under test):** **self-service keys inside policy-as-code.** Users self-serve keys bound to
-  their Keycloak identity; the *policy* (teams, tiers, allowed models, budgets, rate limits) lives in git and is applied
-  to Bifrost by a reconciler; exceptions go Jira → merge request; leavers' keys are revoked automatically; Prometheus for
-  operations, team-scoped usage in Grafana.
+| Option | Shape |
+|---|---|
+| A | every key through Jira → GitLab pipeline → Bifrost API; Grafana on Bifrost's Postgres behind Keycloak |
+| B | Bifrost Enterprise as the portal: Keycloak SSO, RBAC, user self-service, SCIM deprovisioning |
+| C-OSS | self-service keys bound to Keycloak identity, inside **policy-as-code** reconciled into open-source Bifrost; exceptions Jira → MR; automatic revocation; Prometheus for ops, team-isolated Grafana for usage. The Project would own 3-4 small services (broker, reconciler, revoker, admin proxy) |
+| C-Ent | the same policy-as-code idea on Bifrost Enterprise: policy reconciled into Enterprise teams/access profiles, SCIM for leavers, Enterprise portal for self-service |
 
-Goal: **prove option C works**, on open-source Bifrost, with live positive and negative tests, and measure the parts
-that decide the evaluation (scale, isolation, revocation latency, drift correction). The Enterprise portal is not
-tested (no licence; trial held in reserve); a small **key broker** stands in for it, driving the same governance API.
+**Goal: test whether C-OSS works at the Project's scale, and find what would disqualify it** (in which case C-Ent is
+the likely answer). Thresholds (§6) are written before anything runs. Enterprise is not tested (no licence; the trial
+is held in reserve and recommended for a one-day smoke of the contested claims, §8).
 
 ## 2. Scope
 
-In: a throwaway Keycloak realm, a second Bifrost on Postgres, the policy file + reconciler, the key broker, the
-revoker, the Jira→MR exception flow, Prometheus + Grafana with team isolation, the real Postgres schema, a scale test.
-Out: the owner's real Keycloak (never touched), Bifrost Enterprise, NIM/GPU metrics (documented; verified on the next
-GPU session), Elastic/Kibana and Neo4j (notes only), production HA.
+In: throwaway Keycloak realm, two-replica Bifrost-poc on Postgres (separate config and log databases), admin-API
+proxy, policy file + reconciler, key broker, revoker, Jira→MR exception flow, a mock upstream for load, Prometheus +
+Grafana with team isolation, prompt-retention sizing and content access control, the real Postgres schema, a scale
+test with production-shaped data.
+Out (documented, not built): LDAP/AD federation (test at the Project against their directory), Bifrost upgrade/migration
+behaviour, NIM/GPU metrics (next GPU session), Elastic/Kibana and Neo4j (notes), production HA of Postgres/Keycloak.
 
-## 3. Architecture (namespace `raglab-poc` on the Phase A lab cluster)
+## 3. Architecture (namespace `raglab-poc`, Phase A lab cluster)
 
 ```
- test users ──token──▶ Keycloak (realm "poc": users, groups team-a / team-b, tiers via group attributes)
-     │                      ▲  admin API (user enabled?)            ▲ OIDC / JWT
-     ▼                      │                                       │
- key broker ──governance API──▶ Bifrost-poc ◀──reconciler── policy.yaml (git, via ConfigMap)
-  (create/list/delete own keys;     │  ▲ config store + log store
-   own usage)                       ▼  │
-                                  Postgres ◀── Grafana (Keycloak SSO/JWT, team isolation) ◀── Prometheus ◀── Bifrost /metrics
- revoker ── polls Keycloak, disables/deletes keys of disabled users
- jira_to_mr.py (Mac/CI) ── Jira webhook JSON ─▶ branch + PR editing policy.yaml
+users ─token─▶ Keycloak (realm poc: users with pinned IDs; groups team-a/team-b/team-c; short token lifespan)
+                 ▲ admin API (paged user list)                         ▲ OIDC (humans) / JWT (tests, aud pinned)
+broker ──┐       │                                                      │
+reconciler ├─▶ admin-API proxy ──▶ Bifrost-poc ×2 replicas ──▶ mock upstream (load) / NVIDIA hosted (one real chat)
+revoker ──┘   (only holder of the        │  config DB: bifrost_config   logs DB: bifrost_logs (content ON)
+              admin credential;          ▼
+              per-caller allow-lists;  Postgres 16 ◀── Grafana: one org per team, per-team DB role on a
+              strips key values)                      content-free security_barrier view; Main Org empty
+Prometheus ◀── proxy (/metrics)       jira_to_mr.py: webhook JSON → PR on policy.yaml (CI verifies ticket)
 ```
 
-- **Bifrost-poc** is a separate instance; the Phase A dev gateway is untouched. Providers (the NVIDIA-hosted models)
-  come from `config.json`; **governance objects come only from the API** (reconciler: teams/customers/budgets/limits;
-  broker: user keys). Whether `config.json` reconciliation leaves API-created objects alone is the first thing proven.
-- **Ownership marker:** every object the reconciler owns is named or tagged `policy:`; every user key is named
-  `u:<keycloak-sub>:<label>` (or carries the subject in a description/metadata field if Bifrost has one). The
-  reconciler never touches user keys except to enforce their team's policy; the broker never touches policy objects.
-- **Broker:** validates the caller's Keycloak access token (JWKS, issuer, audience), maps groups → team → tier, refuses
-  anything the tier does not allow, enforces a per-user key cap, returns the key value once, never logs it.
-- **Revoker:** every 30 s lists keys, extracts owner subjects, asks Keycloak whether each is enabled, and disables (then
-  deletes after a grace period) keys of disabled or deleted users. Production option documented: Keycloak event
-  listener for push-based revocation.
-- **Exceptions:** `scripts/poc/jira_to_mr.py` turns a Jira-style webhook payload (`team`, `request: add-model|raise-budget`,
-  `value`, `ticket`) into a branch and PR editing `policy.yaml`, with the ticket key in the commit. CI validates the
-  policy schema; merge → Argo syncs the ConfigMap → reconciler applies.
-- **Grafana** with Keycloak login and team isolation by the safest OSS mechanism the research identifies (expected: one
-  Grafana org per team, or per-team data sources with database row-level security). Includes a negative test through
-  Grafana's query API, not just the UI.
-- **Prometheus** with a static scrape of Bifrost-poc (no RBAC needed).
+### Components and their rules
+- **Bifrost-poc, 2 replicas**, `config.json` with providers only (no `governance.virtual_keys`). Inference reachable on
+  `/v1` only; `/api` and `/metrics` only from the admin proxy (NetworkPolicy). Content logging **on** (retention
+  requirement) into a **separate logs database**.
+- **Admin-API proxy** (the mitigation for "the admin API returns every key in cleartext"): the only holder of the admin
+  credential; per-caller tokens with method+path allow-lists (broker: create key, read keys by its owner subject,
+  delete own; revoker: list, set `is_active`; reconciler: teams/customers + update keys; Prometheus: `/metrics`); strips
+  `value` from every response except a key-create response.
+- **Reconciler:** level-triggered full sweep every loop with **compare-and-skip**; updates only changed fields, carries
+  existing provider-config ids, never rewrites budget usage; stamps `policy_version` in key metadata; disables a
+  team's keys before deleting a team; resumes after a crash.
+- **Broker:** validates Keycloak tokens (issuer, audience, signature, expiry; `sub` present); checks the user is still
+  enabled (introspection) before creating; maps groups → team → tier; refuses what the tier does not allow; per-user key
+  cap enforced with a per-subject lock; label `[a-z0-9-]{1,32}`; mandatory `expires_at` (90 days); returns the value once;
+  `GET /usage` returns the caller's own usage only.
+- **Revoker:** each cycle pages all realm users once and diffs against key owners; acts on disabled, deleted and
+  **moved** users (team changed: key disabled, user re-issues); distinguishes brute-force lockout from admin disable;
+  **fails safe**: any Keycloak error means no action; circuit breaker refuses to revoke more than 1% of keys per cycle
+  or act if more than 5% of owners are unknown; exposes a heartbeat metric.
+- **Exceptions:** `jira_to_mr.py` builds the change by YAML round-trip and `subprocess` argv lists (no string
+  templating); CI verifies against a Jira fixture that the ticket is Approved and names the same team, and that the
+  edit stays inside that team's block and below ceilings.
+- **Grafana:** OIDC login for humans (tested by a scripted authorisation-code login) and JWT for API tests (audience
+  pinned); `auto_assign_org` off, Main Org has no data sources; one org per team via `org_mapping`; each team's data
+  source uses a per-team Postgres role (`statement_timeout`, connection limit, no TEMP) that can read only a
+  content-free view of its team's usage. No join to the governance tables (they hold key values).
+- **Prometheus:** keeps the raw series (no `labeldrop`, which corrupts counters); the test measures cardinality and
+  checks counter correctness; the aggregation needed at scale (stream aggregation before storage) is documented, not
+  built.
+- **Secrets:** SOPS file `lab/secrets/poc.sops.yaml`, every Secret `namespace: raglab-poc`, names prefixed `poc-`
+  (CI-checked). Keycloak realm import pins user IDs. No revision annotations on Postgres/Keycloak pods. A hand-applied
+  ResourceQuota caps the namespace; every pod has limits.
 
-## 3a. Research facts that shape the build (rev 2)
+## 4. Tests
 
-From `docs/research/2026-12-01-bifrost-governance-observability-research.md` (Bifrost v2.6.0 source):
-- Governance API: `/api/governance/virtual-keys`, `/teams`, `/customers` (full CRUD); budgets and rate limits inline;
-  keys carry `metadata` (owner subject: `owner_sub`, listable via `?metadata_owner_sub=`), `description`,
-  `expires_at`, `is_active` (disable = PUT `is_active:false`). Admin auth: one user/password (`governance.auth_config`).
-- **The admin API returns key values in cleartext on GET/list, not only at creation.** The broker therefore holds a
-  credential that can read every key. Test 12 verifies this live; mitigations are part of the evaluation.
-- No team-level allowed-models in OSS: the reconciler stamps `provider_configs[].allowed_models` (and limits) onto every
-  user key of a team. An empty list denies everything (Phase A). Scale test measures a policy change across all keys.
-- `config.json` holds providers only and **no** `governance.virtual_keys` section (a present section would delete
-  API-created keys at startup under `source_of_truth: config.json`). Test 3 proves API keys survive a restart.
-- Postgres 16+ (UTF8, no transaction pooler). Tables `governance_*`, `logs`, view `mv_logs_hourly` (content-free);
-  `client.disable_content_logging: true`; retention `client.log_retention_days`.
-- `/metrics` (admin auth) labels every LLM metric with key/team/customer ids: Prometheus drops those labels at scrape
-  (`metric_relabel_configs: labeldrop`); per-user usage comes from Postgres. Test 9 measures series before/after.
-- Grafana OSS: no data-source permissions, no team sync; any org member can query any org data source. Isolation =
-  **one Grafana org per team** (`org_mapping` from Keycloak groups) + a **per-team Postgres role** that can only read a
-  `security_barrier` view filtered to that team. Individual usage is served by the broker (`GET /usage`), not Grafana.
-
-## 4. Tests (acceptance)
-
-| # | Claim | Positive test | Negative test |
+| # | Claim | Positive | Negative / correctness |
 |---|---|---|---|
-| 1 | Policy from git reaches Bifrost | apply policy → teams/budgets/limits read back via API | — |
-| 2 | Drift is corrected | hand-edit a team's budget via API → reconciler restores it within one loop | — |
-| 3 | User keys coexist with config.json reconciliation | restart Bifrost-poc → user keys survive | — |
-| 4 | Self-service inside policy | team-a user creates a key → chat works on an allowed model | same key on a disallowed model → refused by Bifrost; broker refuses a key for a tier the user lacks; key cap enforced |
-| 5 | Identity binding | the key's owner is the Keycloak subject; the user lists only their own keys | user B cannot list/delete user A's keys; a forged/expired/wrong-issuer token is rejected |
-| 6 | Offboarding | — | disable the user in Keycloak → their key returns an auth error within N s (measured) |
-| 7 | Exceptions via approval | webhook payload → PR → merge → team can use the new model | unmerged PR → no change |
-| 8 | Team-scoped usage | team-a user lands in the team-a org and sees team-a usage | team-a user cannot read team-b data via dashboards, Grafana's query API, or by writing SQL against the team-a data source (the DB role only sees its view) |
-| 9 | Ops metrics | Prometheus scrapes Bifrost; ops dashboard shows request rate, errors, latency | series count with key labels vs after `labeldrop`, measured across ~200 active keys and extrapolated |
-| 10 | Schema | real table list and columns dumped from Postgres and documented | — |
-| 12 | Admin credential exposure | — | listing keys with the admin credential returns cleartext key values (verified, then documented with mitigations) |
-| 13 | Personal usage | a user reads their own usage from the broker | user A cannot read user B's usage |
-| 11 | Scale | create 2,000 keys via the API; measure creation rate, reconciler loop time (including a team policy change re-stamped onto every key), revoker loop time, list latency; ~100k synthetic usage rows → dashboard query time with and without an index/rollup | — |
+| T1 | Policy reaches Bifrost | apply policy → teams, budgets, limits, allowed models read back | — |
+| T2 | Drift corrected without collateral | hand-edit a team budget → restored in one loop | **budget and rate-limit usage unchanged** across a reconcile and a policy change (read from API and DB) |
+| T3 | API keys survive restarts | restart both Bifrost pods → user keys still work | — |
+| T4 | Self-service inside policy | team-a user creates a key; chat works on an allowed model | disallowed model refused; tier the user lacks refused; key cap holds under 20 parallel creates; bad label refused |
+| T5 | Identity binding | owner = Keycloak subject; user lists only own keys | other user's keys invisible; forged, expired, wrong-issuer and **wrong-audience** tokens rejected; disabled user cannot create |
+| T6 | Offboarding | — | disabled user's key fails within the threshold **on both replicas**; deleted user likewise; brute-force lockout does **not** revoke; Keycloak unreachable → zero revocations; circuit breaker trips on a mass-unknown event |
+| T7 | Movers | — | user moved team-a → team-b: old keys disabled; new key gets team-b policy |
+| T8 | Exceptions via approval | approved fixture ticket → PR → CI green → merge → team can use the model, **with no pod restart** (same pod UIDs) | forged ticket, cross-team edit, value above ceiling, injection payload all fail CI |
+| T9 | Team deletion | — | removing a team disables its keys first; no key left with no team |
+| T10 | Team-isolated usage | team-a user (OIDC login) sees team-a usage | cannot read team-b data via dashboards, the query API, or SQL on its own data source; no-team user and two-team user land correctly; Main Org has nothing; removed-from-group user loses access within the session-refresh threshold; a heavy query is cut off by `statement_timeout` |
+| T11 | Prompt retention | content stored in the logs DB; bytes per request measured for a chat request and a 40k-token agentic-style request | team data-source role cannot read content columns; proxy/broker responses and pod logs contain no `sk-bf-` values |
+| T12 | Admin credential containment | create through broker returns the key once | broker list/usage, reconciler, revoker responses contain zero key values; revoker token cannot create; inference users cannot reach `/api` or `/metrics` |
+| T13 | Ops metrics | Prometheus scrapes via the proxy | `sum(increase(requests[10m]))` matches log rows ±2%; duplicate-sample counter 0; series count and `/metrics` bytes at 200 vs 2,000 active keys |
+| T14 | Two replicas | — | key disabled via one path stops working on **each** pod (requests sent to each pod directly); budget/limit counting compared across pods |
+| T15 | Scale | 2,000 and 10,000 keys created; policy change converges across all (time, inference p95 during the sweep); revoker cycle time; list time at 2k/10k; logs at 1M and 5M rows with production-shaped cardinality: matview refresh time, team query time, DB size; Bifrost memory | — |
+| T16 | Personal usage | user reads own usage from the broker | user A cannot read user B's |
+| T17 | Schema | real table list, columns, indexes dumped from both databases | — |
 
-All secrets SOPS-encrypted with the lab key (Keycloak admin, test-user passwords, Postgres, Bifrost admin, broker
-client secret, Grafana OIDC secret). No key value is ever printed or committed.
+## 5. Load and upstream
 
-## 5. Constraints
+A mock OpenAI-compatible upstream (fixed latency, token counts, a pricing override so cost is non-zero) serves all
+load, scale and cardinality tests. The real NVIDIA key is used for one chat in T4 only, so Phase A's smoke rate budget
+is not consumed.
 
-- Deployed the Phase A way: manifests in `lab/poc/`, an Argo app in `lab/argocd/apps/` (project `raglab`, namespace
-  `raglab-poc` added to the hand-applied project and namespaces), secrets via the existing `raglab-secrets` path.
-- Only namespace-scoped kinds already allowed by the project (Deployment, Service, ConfigMap, Secret, PVC, Job,
-  NetworkPolicy); loops are Deployments, not CronJobs.
-- Lab VM: 8 GiB (raised 2026-12-01). Keycloak dev mode (embedded DB) is acceptable for a PoC; Postgres on emptyDir
-  (keys are lost on Postgres restart: acceptable, documented).
-- Tests run as in-cluster Jobs (no issuer/hostname mismatch) and their results are distilled into the findings doc.
-- Nothing touches the owner's real Keycloak, the homelab cluster or Phase A's dev/qa/prod gateways.
+## 6. Thresholds (decide C-OSS; set before running)
 
-## 6. Deliverables
+| Measure | Pass | Disqualifying for C-OSS |
+|---|---|---|
+| Revocation, Keycloak disable → key fails on every replica | ≤ 5 min | keys keep working on another replica until restart (T14) |
+| Budget usage preserved across reconciles | exactly preserved | any reset |
+| Policy change across 50k keys (extrapolated from 2k/10k) | ≤ 15 min, inference p95 regression ≤ 10% | > 60 min |
+| Matview refresh at projected 1-year volume (extrapolated) | ≤ half the refresh interval | exceeds the interval |
+| Key values outside the create response | 0 | any |
+| Team isolation negatives | all pass | any cross-team read |
 
-1. Working PoC in `lab/poc/` + tests, merged with green CI.
-2. `docs/raglab-phase-c-findings.md`: results of every test, measured numbers, the Postgres schema.
-3. Ticket pages: **11 Bifrost operating-model evaluation** (A vs B vs C scored on scale, chain of custody, offboarding,
-   drift, operations, user experience, licence dependency, sovereignty; what Enterprise adds) and **12 Dashboards and
-   observability** (ops vs usage tiers, Grafana isolation, metric sources incl. NIM/DCGM, later Elastic/Kibana, Neo4j note).
-4. Briefing updated.
+## 7. Constraints
+
+Phase A wiring (manifests `lab/poc/`, an Argo app in `lab/argocd/apps/`, project `raglab`); the hand-applied project,
+namespaces and ResourceQuota changes are recorded with their SHA and removed after the PoC. Only already-allowed
+namespace-scoped kinds. 8 GiB lab VM (README updated). Tests run as in-cluster Jobs; results distilled into
+`docs/raglab-phase-c-findings.md`. Never touches the owner's real Keycloak, the homelab cluster, or Phase A's gateways.
+
+## 8. Deliverables
+
+1. Working PoC (`lab/poc/`) with tests, merged with green CI; live run against §6.
+2. `docs/raglab-phase-c-findings.md`: every test result, measurements, schema, prompt-retention sizing.
+3. Ticket page **11, Bifrost operating model evaluation**: A, B, C-OSS, C-Ent scored on scale, chain of custody,
+   offboarding, drift, HA, prompt-retention handling, operations (including the services the Project would own),
+   user experience, licence dependency, sovereignty; what Enterprise adds; the recommended one-day Enterprise trial
+   smoke (SCIM disable → keys removed and how fast; access-profile propagation; key-reveal permission).
+4. Ticket page **12, Dashboards, observability and retention**: ops vs usage tiers, Grafana isolation, metric sources
+   (Bifrost, NIM/vLLM, DCGM), Prometheus cardinality and aggregation, prompt-retention storage/access/retention,
+   Elastic/Kibana later, Neo4j note.
+5. Briefing updated.
+
+## 9. Review triage (rev 2 → rev 3)
+
+Devil's advocate (Opus): 3 Critical, 13 Important, 7 Minor; none phantom (each grounded in the research or lab files).
+Adopted: C1 two replicas + C-Ent option (T14, §1); C2 usage-preservation test + compare-and-skip (T2); C3 no `labeldrop`,
+correctness check (T13); I1 owned services priced, Enterprise trial smoke recommended (§8); I2/I3 admin-API proxy and
+`/v1`-only inference (T12); I4 revoker redesign (T6); I5 lockout vs disable (T6), LDAP federation **deferred** to the
+Project's directory (documented); I6 movers (T7); I7 level-triggered, `policy_version`, no-restart assertion, crash
+resume, p95 during sweep (T8, T15); I8 team deletion (T9); I9 Grafana: Main Org empty, OIDC path, aud pinned, session
+staleness, statement limits, no governance joins (T10), upgrade behaviour deferred; I10 production-shaped scale (T15);
+I11 lab safety (§3, §7); I12 verified tickets and injection safety (T8); I13 thresholds (§6) and reworded goal (§1);
+M1-M7 adopted (broker enabled check, 90-day expiry + revoker heartbeat, per-subject lock, audience test, label rule,
+quota/limits/README, mock upstream).
+Owner requirement added: full prompt retention (T11, separate logs DB, content access control, sizing).
