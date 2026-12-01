@@ -1027,7 +1027,7 @@ def logs_scale(r: Result, targets: list[int]):
                               "boolean": "false", "timestamp with time zone": "now()",
                               "timestamp without time zone": "now()"}.get(typ, "''"))
         start = c.scalar("SELECT count(*) FROM logs")
-        limit = int(E("POC_MAX_DB_BYTES", str(3_500_000_000)))
+        limit = int(E("POC_MAX_DB_BYTES", str(1_500_000_000)))
         out = {}
         done = start
         for target in targets:
@@ -1150,7 +1150,7 @@ def t15(st: State, r: Result):
     else:
         stop.set()
         r.check("policy change across all keys", None, "operator action not observed")
-    r.measure(logs=logs_scale(r, [int(x) for x in E("POC_SCALE_LOG_ROWS", "1000000,3000000").split(",")]))
+    r.measure(logs=logs_scale(r, [int(x) for x in E("POC_SCALE_LOG_ROWS", "1000000").split(",")]))
     if E("POC_SCALE_CLEANUP", "1") == "1":
         with ThreadPoolExecutor(8) as ex:
             list(ex.map(st.g.delete_key, keys))

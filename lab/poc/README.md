@@ -17,6 +17,15 @@ Phase A (`raglab-dev/qa/prod`) is untouched: separate namespace, no shared objec
 
 Unit tests (offline): `uv run --with pytest --with pyyaml --with jsonschema pytest -q tests/poc`.
 
+## Merge checklist (do not merge before every box is ticked)
+
+- [ ] VM at 8 GiB, `df -h /` shows room for the PoC (ephemeral quota 4.5 GiB at most).
+- [ ] Hand-applied from this branch's SHA, and confirmed live: `kubectl get ns raglab-poc --show-labels`
+      (PSS restricted), `kubectl -n argocd get appproject raglab -o yaml` lists `raglab-poc`,
+      `kubectl -n raglab-poc get resourcequota raglab-poc`.
+- [ ] Real NVIDIA key set in `poc.sops.yaml` (step 3 below), committed on this branch.
+- [ ] Phase A apps Synced/Healthy before and after the merge (`argocd app list`).
+
 ## Bring-up order
 
 1. VM at 8 GiB (`lab/README.md`, VM creation step 4).
@@ -65,7 +74,11 @@ T14 mitigation lever: if a disabled key keeps working on the other replica, set 
 
 - Restarting `poc-postgres` wipes all PoC data (emptyDir); restarting `poc-keycloak` re-imports the realm (users
   back to their canonical state). The runner resets users and deletes their keys at start (`POC_RESET=1`).
-- T15 inserts up to 3M synthetic `logs` rows; it stops at `POC_MAX_DB_BYTES` (3.5 GB) and Postgres' emptyDir is
-  capped at 4 Gi. Check free disk on the VM first.
+- Disk: T15 inserts 1M synthetic `logs` rows by default and stops at `POC_MAX_DB_BYTES` (1.5 GB); Postgres' emptyDir
+  is capped at 1800Mi and the namespace quota caps ephemeral storage at 4608Mi. **Run `df -h /` on the VM before
+  T15**; raise `POC_SCALE_LOG_ROWS` (e.g. `1000000,3000000`) and `POC_MAX_DB_BYTES` only if free space allows
+  (budget ~1.2 GB per 1M rows incl. indexes, plus the matview), and raise the Postgres sizeLimit/ephemeral limit with it.
+- Retention: the lab sets `client.log_retention_days: 7`; retention beyond 7 days (and Bifrost's batched deletes at
+  that age) is not exercised here and must be sized from the T11 bytes-per-request numbers.
 - Teardown: delete `lab/argocd/apps/raglab-poc.yaml` and `poc.sops.yaml` (+ its kustomization entry) by PR, then
   `kubectl delete -f` the quota, remove the project destination and the namespace.

@@ -28,13 +28,13 @@ spec:
           ports: [{name: http, containerPort: 8080}]
           readinessProbe: {httpGet: {path: /health, port: http}, initialDelaySeconds: 10, periodSeconds: 10}
           livenessProbe: {httpGet: {path: /health, port: http}, initialDelaySeconds: 60, periodSeconds: 20, failureThreshold: 6}
-          resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 448Mi}}
+          resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 448Mi, ephemeral-storage: 256Mi}}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           volumeMounts:
             - {name: data, mountPath: /app/data}
             - {name: config, mountPath: /app/data/config.json, subPath: config.json, readOnly: true}
       volumes:
-        - {name: data, emptyDir: {sizeLimit: 256Mi}}
+        - {name: data, emptyDir: {sizeLimit: 128Mi}}
         - {name: config, configMap: {name: poc-bifrost-config}}
 ---
 apiVersion: v1

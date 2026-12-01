@@ -34,7 +34,7 @@ spec:
           startupProbe: {httpGet: {path: /health/started, port: mgmt}, periodSeconds: 10, failureThreshold: 30}
           readinessProbe: {httpGet: {path: /health/ready, port: mgmt}, periodSeconds: 10}
           livenessProbe: {httpGet: {path: /health/live, port: mgmt}, periodSeconds: 30, failureThreshold: 4}
-          resources: {requests: {cpu: 200m, memory: 384Mi}, limits: {memory: 704Mi}}
+          resources: {requests: {cpu: 200m, memory: 384Mi}, limits: {memory: 704Mi, ephemeral-storage: 512Mi}}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           volumeMounts:
             - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}

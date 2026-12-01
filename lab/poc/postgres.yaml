@@ -1,5 +1,5 @@
 # Postgres 16 for the PoC (Bifrost needs >= 16 and UTF8). Throwaway: data on emptyDir (sizeLimit bounds the
-# T15 synthetic log rows). Its ConfigMap is unhashed and the Argo app adds no revision annotation, so a commit
+# T15 synthetic log rows; the test stops at POC_MAX_DB_BYTES ~1.5 GB). Its ConfigMap is unhashed and the Argo app adds no revision annotation, so a commit
 # does not restart it (a restart wipes the data).
 apiVersion: apps/v1
 kind: Deployment
@@ -31,15 +31,15 @@ spec:
           ports: [{name: pg, containerPort: 5432}]
           readinessProbe: {exec: {command: [pg_isready, -U, postgres, -h, 127.0.0.1]}, initialDelaySeconds: 5, periodSeconds: 10}
           livenessProbe: {exec: {command: [pg_isready, -U, postgres, -h, 127.0.0.1]}, initialDelaySeconds: 30, periodSeconds: 30}
-          resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 448Mi}}
+          resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 448Mi, ephemeral-storage: 2Gi}}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           volumeMounts:
             - {name: data, mountPath: /var/lib/postgresql/data}
             - {name: run, mountPath: /var/run/postgresql}
             - {name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
       volumes:
-        - {name: data, emptyDir: {sizeLimit: 4Gi}}
-        - {name: run, emptyDir: {}}
+        - {name: data, emptyDir: {sizeLimit: 1800Mi}}
+        - {name: run, emptyDir: {sizeLimit: 16Mi}}
         - {name: init, configMap: {name: poc-postgres-init}}
 ---
 apiVersion: v1

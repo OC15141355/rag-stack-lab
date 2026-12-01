@@ -184,3 +184,40 @@ def test_runner_order_covers_all_tests(monkeypatch):
     r.check("c", False)
     assert r.status() == "FAIL"
     assert t.p95([1, 2, 3, 4, 100]) == 100
+
+
+def _bytes(v: str) -> int:
+    units = {"Ki": 2**10, "Mi": 2**20, "Gi": 2**30}
+    for u, m in units.items():
+        if v.endswith(u):
+            return int(v[:-2]) * m
+    return int(v)
+
+
+def test_ephemeral_storage_limited_and_within_quota(docs, jobs):
+    q = yaml.safe_load((ROOT / "lab/argocd/hand-applied/raglab-poc-quota.yaml").read_text())["spec"]["hard"]
+    total = 0
+    for d in docs + jobs:
+        if d["kind"] not in ("Deployment", "Job"):
+            continue
+        n = d["spec"].get("replicas", 1) if d["kind"] == "Deployment" else 1
+        spec = d["spec"]["template"]["spec"]
+        pod_limit = 0
+        for c in spec["containers"]:
+            lim = c["resources"]["limits"].get("ephemeral-storage")
+            assert lim, (d["metadata"]["name"], c["name"])
+            pod_limit += _bytes(lim)
+        for v in spec.get("volumes", []):
+            if "emptyDir" in v:
+                assert v["emptyDir"].get("sizeLimit"), (d["metadata"]["name"], v["name"])
+                assert _bytes(v["emptyDir"]["sizeLimit"]) <= pod_limit, (d["metadata"]["name"], v["name"])
+        total += n * pod_limit
+    assert total <= _bytes(q["limits.ephemeral-storage"]), total
+
+
+def test_scale_defaults_are_disk_safe(jobs):
+    env = {e["name"]: e.get("value") for e in by(jobs, "Job", "poc-tests")[0]["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env["POC_SCALE_LOG_ROWS"] == "1000000"
+    assert int(env["POC_MAX_DB_BYTES"]) <= 1_600_000_000
+    src = (ROOT / "lab/poc/tests/poc_tests.py").read_text()
+    assert '"POC_SCALE_LOG_ROWS", "1000000")' in src and '"POC_MAX_DB_BYTES", str(1_500_000_000))' in src

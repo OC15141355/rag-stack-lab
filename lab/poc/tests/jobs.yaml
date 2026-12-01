@@ -28,8 +28,8 @@ spec:
             - {name: POC_RESET, value: "1"}
             - {name: POC_ACTION_TIMEOUT, value: "900"}
             - {name: POC_SCALE_KEYS, value: "2000,10000"}
-            - {name: POC_SCALE_LOG_ROWS, value: "1000000,3000000"}
-            - {name: POC_MAX_DB_BYTES, value: "3500000000"}
+            - {name: POC_SCALE_LOG_ROWS, value: "1000000"}
+            - {name: POC_MAX_DB_BYTES, value: "1500000000"}
             - {name: POC_T13_KEYS, value: "200,2000"}
             - {name: POC_USERS_FILE, value: /app/users.json}
             - {name: POC_POLICY_PATH, value: /policy/policy.json}
@@ -43,7 +43,7 @@ spec:
             - {name: POC_DB_PASSWORD_TEAM_A, valueFrom: {secretKeyRef: {name: poc-db, key: POC_DB_PASSWORD_TEAM_A}}}
             - {name: GF_SECURITY_ADMIN_USER, valueFrom: {secretKeyRef: {name: poc-grafana, key: GF_SECURITY_ADMIN_USER}}}
             - {name: GF_SECURITY_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: poc-grafana, key: GF_SECURITY_ADMIN_PASSWORD}}}
-          resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 192Mi}}
+          resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 192Mi, ephemeral-storage: 64Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           volumeMounts:
             - {name: src, mountPath: /app, readOnly: true}
@@ -71,7 +71,7 @@ spec:
           image: python:3.12-slim@sha256:a0e2dd78cc679ddfffea960fe45ecfcff9ac2f68d67917a0edfcde5c2100151b
           command: [python3, -u, /app/user_probe.py]
           env: [{name: PYTHONDONTWRITEBYTECODE, value: "1"}]
-          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 48Mi}}
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 48Mi, ephemeral-storage: 16Mi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
           volumeMounts: [{name: src, mountPath: /app, readOnly: true}]
       volumes:
