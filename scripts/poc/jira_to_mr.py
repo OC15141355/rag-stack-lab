@@ -6,9 +6,10 @@
       YAML round-trip (load -> edit -> dump; never string templating), re-renders policy.json, and with --open-pr
       creates a branch, commit, push and PR using subprocess argv lists only (no shell).
   jira_to_mr.py verify --base BASE.yaml --head HEAD.yaml [--fixtures tests/poc/fixtures/jira]
-      CI gate: head is schema-valid and under ceilings; base and head differ only inside teams.<t>.exceptions;
-      every new/changed exception names a ticket that exists, is Approved, belongs to the same team, and asks for
-      exactly what the entry grants. Exit 1 with a JSON report on any failure.
+      CI gate: head is schema-valid and under ceilings. If any exception entry is new/changed: base and head differ
+      only inside teams.<t>.exceptions, and every such entry names a ticket that exists, is Approved, belongs to the
+      same team, and asks for exactly what the entry grants. --require-exception (exception branches) also fails a
+      PR that adds no exception. Exit 1 with a JSON report on any failure.
 In the lab the "Jira" is the fixture directory; at the Project the same check would query Jira's API.
 Needs PyYAML and jsonschema.
 """
@@ -129,14 +130,22 @@ def build(ticket_path: Path, policy_path: Path, open_pr: bool) -> int:
     return 0
 
 
-def verify(base: dict, head: dict, fixtures: Path) -> list[str]:
+def _exceptions(d: dict) -> dict:
+    return {n: t.get("exceptions", []) for n, t in d.get("teams", {}).items()}
+
+
+def verify(base: dict, head: dict, fixtures: Path, require_exception: bool = False) -> list[str]:
+    """Exception entries are the automated path: any new/changed entry must be ticket-backed and the PR must change
+    nothing else. A PR that changes no exception is a normal human-reviewed policy PR (not this gate's business)
+    unless require_exception is set (branches created by `build`)."""
     errs = rp.validate(head)
     if errs:
         return errs
-    if set(base.get("teams", {})) != set(head.get("teams", {})):
-        return ["teams added or removed: not an exception change (needs a normal reviewed PR)"]
+    exc_changed = any(e not in _exceptions(base).get(n, []) for n, lst in _exceptions(head).items() for e in lst)
     strip = lambda d: {**d, "teams": {n: {**t, "exceptions": []} for n, t in d["teams"].items()}}  # noqa: E731
-    if strip(base) != strip(head):
+    if not exc_changed:
+        return ["no new exception entry on an exception branch"] if require_exception else []
+    if set(base.get("teams", {})) != set(head.get("teams", {})) or strip(base) != strip(head):
         return ["edit outside teams.<team>.exceptions"]
     out, seen = [], set()
     for team, t in head["teams"].items():
@@ -177,6 +186,7 @@ def main() -> int:
     v.add_argument("--base", required=True)
     v.add_argument("--head", default=str(ROOT / "lab/poc/policy/policy.yaml"))
     v.add_argument("--fixtures", default=str(DEFAULT_FIXTURES))
+    v.add_argument("--require-exception", action="store_true", help="the PR must be an exception change (exception branches)")
     a = ap.parse_args()
     if a.cmd == "build":
         try:
@@ -184,7 +194,7 @@ def main() -> int:
         except (TicketError, ValueError) as e:
             print(json.dumps({"ok": False, "error": str(e)}))
             return 1
-    errs = verify(rp.load_yaml(Path(a.base)), rp.load_yaml(Path(a.head)), Path(a.fixtures))
+    errs = verify(rp.load_yaml(Path(a.base)), rp.load_yaml(Path(a.head)), Path(a.fixtures), a.require_exception)
     print(json.dumps({"ok": not errs, "errors": errs}, indent=2))
     return 1 if errs else 0
 

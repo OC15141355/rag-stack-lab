@@ -70,10 +70,12 @@ RULES: dict[str, list[Rule]] = {
     "prometheus": [
         Rule("GET", r"/metrics", query_allowed={"target"}),
     ],
-    # The in-cluster test harness: reads everything, may edit (drift) and create synthetic keys; never sees values.
+    # The in-cluster test harness: reads everything (values stripped), may edit (drift) and create synthetic
+    # scale keys. Its create response keeps the value (still "the create response": scale/cardinality tests
+    # need to call inference with those keys); every other response is stripped as for any caller.
     "tester": [
         Rule("GET", r"/api/governance/[a-z-]+(/[A-Za-z0-9_.:-]{1,255})?"),
-        Rule("POST", VK, query_allowed=set()),
+        Rule("POST", VK, query_allowed=set(), keep_value=True),
         Rule("PUT", VK_ID, query_allowed=set()),
         Rule("DELETE", VK_ID, query_allowed=set()),
         Rule("PUT", TEAM_ID, query_allowed=set()),

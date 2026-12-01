@@ -104,8 +104,11 @@ def test_verify_edit_outside_exceptions():
                                                   "expires": "2027-03-31"})
     assert jm.verify(base, head, FIX) == ["edit outside teams.<team>.exceptions"]
     head = copy.deepcopy(base)
-    head["ceilings"]["team_budget_usd"] = 99999
-    assert jm.verify(base, head, FIX)
+    head["ceilings"]["team_budget_usd"] = 900
+    assert jm.verify(base, head, FIX) == []           # normal reviewed PR: not this gate's business
+    assert jm.verify(base, head, FIX, require_exception=True) == ["no new exception entry on an exception branch"]
+    head["teams"]["team-a"]["budget"]["max_usd"] = 950   # but still schema/ceiling-checked (ceiling now 900)
+    assert any("ceiling" in e for e in jm.verify(base, head, FIX))
 
 
 def test_open_pr_uses_argv_lists_only(work, monkeypatch):

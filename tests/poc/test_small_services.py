@@ -82,7 +82,7 @@ def test_grafana_setup_org_per_team_and_empty_main_org():
     st = gs.run_once(g, teams, {t: "pw-" + t for t in teams}, "poc-postgres", "http://prom:9090")
     assert st["ready"] and set(st["orgs"]) == {"team-a", "team-b", "ops"}
     assert f.ds[1] == {}
-    a, b = st["orgs"]["team-a"], st["orgs"]["team-b"]
+    a = st["orgs"]["team-a"]
     assert f.ds[a]["usage-team-a"]["user"] == "grafana_team_a" and "usage-team-b" not in f.ds[a]
     sqls = json.dumps(f.dash[(a, "usage-team-a")])
     assert "poc_usage.team_a_usage" in sqls and "team_b" not in sqls

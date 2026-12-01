@@ -80,9 +80,13 @@ def test_reconciler_cannot_reenable_or_reset_usage():
     assert call(px, "reconciler", "POST", "/api/governance/virtual-keys", body={"name": "x"})[0] == 403
 
 
-def test_tester_create_never_sees_value():
+def test_only_create_responses_keep_values():
     fake, _, px = setup()
+    keeping = {(c, r.method, r.path) for c, rules in ap.RULES.items() for r in rules if r.keep_value}
+    assert keeping == {("broker", "POST", ap.VK), ("tester", "POST", ap.VK)}
     status, body, _ = call(px, "tester", "POST", "/api/governance/virtual-keys", body={"name": "syn"})
+    assert status == 200 and FAKE_PREFIX in body.decode()
+    status, body, _ = call(px, "tester", "GET", "/api/governance/virtual-keys")
     assert status == 200 and FAKE_PREFIX not in body.decode()
 
 

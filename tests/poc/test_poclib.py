@@ -110,7 +110,6 @@ def _fake_pg(script):
     received = []
 
     def run():
-        buf = b""
         (ln,) = struct.unpack("!i", b.recv(4))
         b.recv(ln - 4)
         b.sendall(_msg(b"R", struct.pack("!i", 0)) + _msg(b"Z", b"I"))
