@@ -70,6 +70,17 @@ T12 pod-log check: `kubectl -n raglab-poc logs --all-containers -l 'app in (poc-
 T14 mitigation lever: if a disabled key keeps working on the other replica, set `POC_PROXY_FANOUT=put` on
 `poc-admin-proxy` (replays each successful PUT on every pod) and re-run T14 + T6.
 
+## Known limitations (recorded, not fixed)
+
+- Broker compromise: the proxy lets the broker token GET/DELETE any key by id; "own keys only" is enforced in the
+  broker, not in the proxy (the proxy cannot see the caller's identity). A compromised broker can delete (not read the
+  value of) any key. Production would pass the verified subject to the proxy and check `metadata.owner_sub` there.
+- Team DB roles: `statement_timeout` on the role is a session default that the user can lift with `SET` in a Grafana
+  query; T10 measures it (`statement_timeout_override`). The Grafana data-source `timeout` / `GF_DATAPROXY_TIMEOUT`
+  is the intended cap (whether it bounds SQL queries is UNVERIFIED); at the Project use a pooler or a kill job.
+- The CI exception gate runs from the base branch, but a PR can still edit `ci.yml` itself; in production the gate
+  must be a required check defined outside the PR (branch protection / a protected pipeline).
+
 ## Notes
 
 - Restarting `poc-postgres` wipes all PoC data (emptyDir); restarting `poc-keycloak` re-imports the realm (users

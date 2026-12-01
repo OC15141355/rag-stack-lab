@@ -19,11 +19,12 @@ from dataclasses import dataclass, field
 import poclib
 
 VK = r"/api/governance/virtual-keys"
-VK_ID = r"/api/governance/virtual-keys/[A-Za-z0-9_.:-]{1,255}"
+ID = r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,254}"
+VK_ID = r"/api/governance/virtual-keys/" + ID
 TEAMS = r"/api/governance/teams"
-TEAM_ID = r"/api/governance/teams/[A-Za-z0-9_.:-]{1,255}"
+TEAM_ID = r"/api/governance/teams/" + ID
 CUSTOMERS = r"/api/governance/customers"
-CUSTOMER_ID = r"/api/governance/customers/[A-Za-z0-9_.:-]{1,255}"
+CUSTOMER_ID = r"/api/governance/customers/" + ID
 PAGE = {"limit", "offset"}
 BROKER_CREATE_KEYS = {"name", "description", "team_id", "provider_configs", "budgets", "rate_limit",
                       "expires_at", "metadata"}
@@ -74,7 +75,7 @@ RULES: dict[str, list[Rule]] = {
     # scale keys. Its create response keeps the value (still "the create response": scale/cardinality tests
     # need to call inference with those keys); every other response is stripped as for any caller.
     "tester": [
-        Rule("GET", r"/api/governance/[a-z-]+(/[A-Za-z0-9_.:-]{1,255})?"),
+        Rule("GET", r"/api/governance/[a-z-]+(/" + ID + ")?"),
         Rule("POST", VK, query_allowed=set(), keep_value=True),
         Rule("PUT", VK_ID, query_allowed=set()),
         Rule("DELETE", VK_ID, query_allowed=set()),
@@ -144,6 +145,9 @@ def check_request(caller: str, method: str, path: str, query: dict, body: bytes)
 class Proxy:
     def __init__(self, upstream: str, admin_user: str, admin_password: str, tokens: dict[str, str],
                  pods_dns: str = "", fanout: str = "off", http=poclib.http, resolve=None):
+        live = [t for t in tokens.values() if t]
+        if len(live) != len(set(live)):
+            raise ValueError("two callers share a token: refusing to start")
         self.upstream = upstream.rstrip("/")
         self.auth = poclib.basic(admin_user, admin_password)
         self.tokens = tokens

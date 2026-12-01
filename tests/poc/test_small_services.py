@@ -84,6 +84,7 @@ def test_grafana_setup_org_per_team_and_empty_main_org():
     assert f.ds[1] == {}
     a = st["orgs"]["team-a"]
     assert f.ds[a]["usage-team-a"]["user"] == "grafana_team_a" and "usage-team-b" not in f.ds[a]
+    assert f.ds[a]["usage-team-a"]["jsonData"]["timeout"] == 30   # M4: Grafana-side query timeout (UNVERIFIED key)
     sqls = json.dumps(f.dash[(a, "usage-team-a")])
     assert "poc_usage.team_a_usage" in sqls and "team_b" not in sqls
     assert gs.run_once(g, teams, {t: "pw" for t in teams}, "h", "p")["orgs"] == st["orgs"]   # idempotent

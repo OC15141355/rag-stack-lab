@@ -110,7 +110,10 @@ def run_once(g: Grafana, teams: list[str], passwords: dict[str, str], pg_host: s
             "uid": f"usage-{team}", "name": "usage", "type": "grafana-postgresql-datasource", "access": "proxy",
             "url": f"{pg_host}:5432", "user": "grafana_" + team.replace("-", "_"), "isDefault": True,
             "jsonData": {"database": "bifrost_logs", "sslmode": "disable", "postgresVersion": 1600,
-                         "maxOpenConns": 2, "maxIdleConns": 1, "connMaxLifetime": 300},
+                         "maxOpenConns": 2, "maxIdleConns": 1, "connMaxLifetime": 300,
+                         # Grafana-side cap: the role's statement_timeout is only a default that a team user can
+                         # override with SET in the same query (finding M4). Key name UNVERIFIED for Grafana 12.
+                         "timeout": 30},
             "secureJsonData": {"password": passwords[team]}})
         g.ensure_dashboard(org, team_dashboard(team, "poc_usage." + team.replace("-", "_") + "_usage"))
     ops = g.ensure_org("ops")

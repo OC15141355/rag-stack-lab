@@ -128,3 +128,22 @@ def test_fanout_replays_put_to_each_pod():
 def test_strip_values_counts():
     doc, n = ap.strip_values({"a": [{"value": 1, "previous_value": 2, "b": {"value": 3}}]})
     assert doc == {"a": [{"b": {}}]} and n == 3
+
+
+def test_key_id_must_start_alphanumeric():
+    _, _, px = setup()
+    for p in ["/api/governance/virtual-keys/.hidden", "/api/governance/virtual-keys/-x", "/api/governance/virtual-keys/:x"]:
+        assert call(px, "tester", "GET", p)[0] == 403
+        assert call(px, "revoker", "PUT", p, body={"is_active": False})[0] == 403
+
+
+def test_duplicate_caller_tokens_refused():
+    with pytest.raises(ValueError):
+        ap.Proxy("http://b", "a", "p", {"broker": "same", "revoker": "same"})
+
+
+def test_user_probe_checks_traversal_paths():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[2] / "lab/poc/tests/user_probe.py").read_text()
+    for p in ("/v1/../metrics", "/v1/%2e%2e/api/governance/virtual-keys", "/v1/..%2Fmetrics"):
+        assert p in src

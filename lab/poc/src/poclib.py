@@ -237,7 +237,8 @@ class JwksCache:
                 self._last = time.time()
                 try:
                     doc = self._fetch(self.url)
-                    self._keys = {k["kid"]: k for k in doc.get("keys", []) if k.get("kty") == "RSA" and "kid" in k}
+                    self._keys = {k["kid"]: k for k in doc.get("keys", [])
+                                  if k.get("kty") == "RSA" and k.get("use") == "sig" and "kid" in k}
                 except (OSError, ValueError, KeyError, TypeError) as e:
                     log("jwks_fetch_failed", error=type(e).__name__)
             return self._keys.get(kid)
@@ -357,7 +358,10 @@ class PgConn:
 
     # -- auth
     def _auth(self, user: str, password: str):
-        client_first_bare = server_sig = None
+        """SCRAM-SHA-256 only. Cleartext (3) and md5 (5) are refused (they hand the password, or a replayable hash,
+        to whoever answers); the server nonce must extend ours; SASLFinal must verify before AuthenticationOk."""
+        client_first_bare = server_sig = nonce = None
+        sasl_started = sasl_verified = False
         while True:
             t, p = self._read_msg()
             if t == b"E":
@@ -365,14 +369,13 @@ class PgConn:
             if t == b"R":
                 (code,) = struct.unpack("!i", p[:4])
                 if code == 0:
+                    if sasl_started and not sasl_verified:
+                        raise PgError({"M": "AuthenticationOk before SASL final verification"})
                     continue
-                if code == 3:
-                    self._send(b"p", password.encode() + b"\0")
-                elif code == 5:
-                    salt = p[4:8]
-                    inner = hashlib.md5(password.encode() + user.encode()).hexdigest().encode()
-                    self._send(b"p", b"md5" + hashlib.md5(inner + salt).hexdigest().encode() + b"\0")
+                if code in (3, 5):
+                    raise PgError({"M": f"refusing password auth method {code} (SCRAM-SHA-256 required)"})
                 elif code == 10:
+                    sasl_started = True
                     if b"SCRAM-SHA-256\0" not in p[4:]:
                         raise PgError({"M": "no supported SASL mechanism"})
                     nonce = base64.b64encode(secrets.token_bytes(18)).decode()
@@ -380,12 +383,22 @@ class PgConn:
                     msg = ("n,," + client_first_bare).encode()
                     self._send(b"p", b"SCRAM-SHA-256\0" + struct.pack("!i", len(msg)) + msg)
                 elif code == 11:
-                    final, server_sig = scram_client_final(client_first_bare, p[4:].decode(), password)
+                    if not sasl_started:
+                        raise PgError({"M": "SASL continue without SASL start"})
+                    server_first = p[4:].decode()
+                    attrs = dict(kv.split("=", 1) for kv in server_first.split(",") if "=" in kv)
+                    r = attrs.get("r", "")
+                    if not r.startswith(nonce) or len(r) <= len(nonce):
+                        raise PgError({"M": "server nonce does not extend the client nonce"})
+                    final, server_sig = scram_client_final(client_first_bare, server_first, password)
                     self._send(b"p", final.encode())
                 elif code == 12:
+                    if server_sig is None:
+                        raise PgError({"M": "SASL final before SASL continue"})
                     attrs = dict(kv.split("=", 1) for kv in p[4:].decode().split(","))
-                    if not hmac.compare_digest(base64.b64decode(attrs.get("v", "")), server_sig or b""):
+                    if not hmac.compare_digest(base64.b64decode(attrs.get("v", "")), server_sig):
                         raise PgError({"M": "server signature mismatch"})
+                    sasl_verified = True
                 else:
                     raise PgError({"M": f"unsupported auth method {code}"})
             elif t == b"Z":

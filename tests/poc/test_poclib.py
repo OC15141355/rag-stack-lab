@@ -155,3 +155,60 @@ def test_quote_helpers():
     assert poclib.quote_ident('a"b') == '"a""b"'
     with pytest.raises(ValueError):
         poclib.quote_literal("a\0b")
+
+
+# ---- fix round 1: SCRAM strictness (M5) and JWKS key use (nit) ----
+
+def _fake_auth(replies):
+    """Server that answers each client message with the next scripted bytes."""
+    a, b = socket.socketpair()
+
+    def run():
+        (ln,) = struct.unpack("!i", b.recv(4))
+        b.recv(ln - 4)
+        b.sendall(replies[0])
+        for rep in replies[1:]:
+            b.recv(65536)
+            b.sendall(rep)
+        try:
+            b.recv(65536)
+        finally:
+            b.close()
+    threading.Thread(target=run, daemon=True).start()
+    return a
+
+
+def _sasl():
+    return _msg(b"R", struct.pack("!i", 10) + b"SCRAM-SHA-256\0\0")
+
+
+@pytest.mark.parametrize("code", [3, 5])
+def test_pg_refuses_cleartext_and_md5(code):
+    sock = _fake_auth([_msg(b"R", struct.pack("!i", code) + b"salt")])
+    with pytest.raises(poclib.PgError):
+        poclib.PgConn("x", 0, "u", "p", "d", sock=sock)
+
+
+def test_pg_scram_requires_server_nonce_prefix():
+    cont = _msg(b"R", struct.pack("!i", 11) + b"r=attackerchosen,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096")
+    sock = _fake_auth([_sasl(), cont])
+    with pytest.raises(poclib.PgError, match="nonce"):
+        poclib.PgConn("x", 0, "u", "p", "d", sock=sock)
+
+
+def test_pg_scram_requires_final_before_ok(monkeypatch):
+    monkeypatch.setattr(poclib.secrets, "token_bytes", lambda n: b"\x01" * n)
+    import base64
+    nonce = base64.b64encode(b"\x01" * 18).decode()
+    cont = _msg(b"R", struct.pack("!i", 11) + f"r={nonce}srv,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096".encode())
+    ok = _msg(b"R", struct.pack("!i", 0)) + _msg(b"Z", b"I")
+    sock = _fake_auth([_sasl(), cont + ok])
+    with pytest.raises(poclib.PgError, match="SASL final"):
+        poclib.PgConn("x", 0, "u", "p", "d", sock=sock)
+
+
+def test_jwks_ignores_encryption_keys():
+    enc = dict(KEY.jwk(), use="enc")
+    cache = poclib.JwksCache("x", fetch=lambda u: {"keys": [enc]}, min_refresh=0)
+    with pytest.raises(poclib.JwtError, match="unknown signing key"):
+        poclib.verify_jwt(KEY.sign(claims()), cache, ISSUER, "poc-broker")

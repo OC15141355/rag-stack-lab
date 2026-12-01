@@ -29,6 +29,7 @@ spec:
             - {name: GF_USERS_ALLOW_ORG_CREATE, value: "false"}
             - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
             - {name: GF_USERS_VIEWERS_CAN_EDIT, value: "false"}
+            - {name: GF_DATAPROXY_TIMEOUT, value: "30"}
             - {name: GF_AUTH_TOKEN_ROTATION_INTERVAL_MINUTES, value: "2"}
             - {name: GF_AUTH_LOGIN_MAXIMUM_INACTIVE_LIFETIME_DURATION, value: "30m"}
             - {name: GF_AUTH_LOGIN_MAXIMUM_LIFETIME_DURATION, value: "8h"}

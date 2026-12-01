@@ -837,6 +837,13 @@ def t10(st: State, r: Result):
     s, q = ds_query(op, "usage-team-a", "SELECT count(*) FROM generate_series(1, 2000000000)")
     r.check("heavy query cut off by statement_timeout", "statement timeout" in json.dumps(q) or "canceling statement" in json.dumps(q),
             json.dumps(q)[:200])
+    # Finding M4: statement_timeout set on the role is only a session default; can the user override it?
+    t_ov = time.time()
+    s, q = ds_query(op, "usage-team-a", "SET statement_timeout = 0; SELECT pg_sleep(40)")
+    r.measure(statement_timeout_override={"status": s, "seconds": round(time.time() - t_ov, 1),
+                                          "response": json.dumps(q)[:300]})
+    r.note("statement_timeout_override: if the query ran ~40 s, a team user can lift the role timeout with SET; "
+           "only the Grafana-side timeout (or a pooler/kill job) bounds it. Recorded as a finding, not a check.")
     # main org empty (admin view)
     adm = poclib.basic(E("GF_SECURITY_ADMIN_USER"), E("GF_SECURITY_ADMIN_PASSWORD"))
     resp = poclib.http("GET", GRAFANA + "/api/datasources", headers={"Authorization": adm, "X-Grafana-Org-Id": "1"})

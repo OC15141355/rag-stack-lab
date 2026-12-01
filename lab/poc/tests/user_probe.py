@@ -32,6 +32,10 @@ def main():
         checks.append({"check": name, "ok": ok, "observed": observed})
     s = get(f"{TRAEFIK}/v1/models", HOST)
     check("user path reaches /v1 (401 without a key)", s == 401, s)
+    # traversal / encoding variants must not escape the /v1 prefix route (expect 404 or 400, never 200/401 from /api)
+    for path in ("/v1/../metrics", "/v1/%2e%2e/api/governance/virtual-keys", "/v1/..%2Fmetrics"):
+        s = get(f"{TRAEFIK}{path}", HOST)
+        check(f"user path traversal refused: {path}", s in (400, 404), s)
     for path in ("/api/governance/virtual-keys", "/metrics", "/api/session/login"):
         s = get(f"{TRAEFIK}{path}", HOST)
         check(f"user path does not route {path}", s == 404, s)
