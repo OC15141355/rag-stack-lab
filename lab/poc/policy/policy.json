@@ -1,0 +1,127 @@
+{
+  "ceilings": {
+    "exception_models": [
+      "mock/large",
+      "mock/premium",
+      "chat/glm"
+    ],
+    "key_budget_usd": 50,
+    "keys_per_user": 5,
+    "requests_per_min": 600,
+    "team_budget_usd": 1000,
+    "team_requests_per_min": 1200,
+    "team_tokens_per_min": 2000000,
+    "tokens_per_min": 1000000
+  },
+  "key_defaults": {
+    "expires_days": 90,
+    "keys_per_user": 3
+  },
+  "providers": {
+    "mock-upstream": {
+      "models": [
+        "mock/small",
+        "mock/large",
+        "mock/premium"
+      ]
+    },
+    "nvidia-hosted": {
+      "models": [
+        "chat/nemotron",
+        "chat/glm"
+      ]
+    }
+  },
+  "teams": {
+    "team-a": {
+      "budget": {
+        "max_usd": 200,
+        "reset": "1M"
+      },
+      "default_tier": "standard",
+      "exceptions": [],
+      "group": "team-a",
+      "rate_limit": {
+        "requests_per_min": 600,
+        "tokens_per_min": 1000000
+      },
+      "tiers": [
+        "standard",
+        "power"
+      ]
+    },
+    "team-b": {
+      "budget": {
+        "max_usd": 100,
+        "reset": "1M"
+      },
+      "default_tier": "standard",
+      "exceptions": [],
+      "group": "team-b",
+      "rate_limit": {
+        "requests_per_min": 600,
+        "tokens_per_min": 1000000
+      },
+      "tiers": [
+        "standard"
+      ]
+    },
+    "team-c": {
+      "budget": {
+        "max_usd": 500,
+        "reset": "1M"
+      },
+      "default_tier": "standard",
+      "exceptions": [],
+      "group": "team-c",
+      "rate_limit": {
+        "requests_per_min": 1200,
+        "tokens_per_min": 2000000
+      },
+      "tiers": [
+        "standard"
+      ]
+    }
+  },
+  "tiers": {
+    "power": {
+      "key_budget": {
+        "max_usd": 20,
+        "reset": "1M"
+      },
+      "key_rate_limit": {
+        "requests_per_min": 300,
+        "tokens_per_min": 500000
+      },
+      "models": {
+        "mock-upstream": [
+          "mock/small",
+          "mock/large"
+        ],
+        "nvidia-hosted": [
+          "chat/nemotron",
+          "chat/glm"
+        ]
+      }
+    },
+    "standard": {
+      "key_budget": {
+        "max_usd": 5,
+        "reset": "1M"
+      },
+      "key_rate_limit": {
+        "requests_per_min": 120,
+        "tokens_per_min": 200000
+      },
+      "models": {
+        "mock-upstream": [
+          "mock/small"
+        ],
+        "nvidia-hosted": [
+          "chat/nemotron"
+        ]
+      }
+    }
+  },
+  "version": 1
+}
