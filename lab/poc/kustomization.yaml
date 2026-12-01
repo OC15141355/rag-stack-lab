@@ -1,0 +1,28 @@
+# Phase C governance PoC (namespace raglab-poc). Argo app raglab-poc renders this directory; the in-cluster
+# test Jobs live in tests/ (applied by the operator, never by Argo, so a sync does not start a test run).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: raglab-poc
+resources: [postgres.yaml, keycloak.yaml, bifrost.yaml, services.yaml, grafana.yaml, prometheus.yaml, networkpolicies.yaml]
+configMapGenerator:
+  # code: hashed, so a code change rolls the services
+  - name: poc-src
+    files: [src/poclib.py, src/gov.py, src/kc.py, src/policy.py, src/admin_proxy.py, src/reconciler.py, src/broker.py,
+            src/revoker.py, src/mock_upstream.py, src/dbsetup.py, src/grafana_setup.py]
+  - name: poc-bifrost-config
+    files: [config.json=bifrost/config.json]
+  - name: poc-prometheus-config
+    files: [prometheus.yml=prometheus/prometheus.yml]
+  # policy: NOT hashed, so a merged policy change reaches the reconciler/broker/revoker in place (no pod restart, T8)
+  - name: poc-policy
+    files: [policy.json=policy/policy.json]
+    options: {disableNameSuffixHash: true}
+  # Postgres init: NOT hashed (a restart of Postgres wipes the PoC data)
+  - name: poc-postgres-init
+    files: [init.sh=postgres/init.sh]
+    options: {disableNameSuffixHash: true}
+  # test runner code + the libraries it imports; NOT hashed so the Jobs in tests/ can name it
+  - name: poc-test-src
+    files: [tests/poc_tests.py, tests/user_probe.py, src/poclib.py, src/gov.py, src/kc.py, src/policy.py,
+            users.json=keycloak/users.json]
+    options: {disableNameSuffixHash: true}

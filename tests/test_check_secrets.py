@@ -258,3 +258,21 @@ def test_hook_copies_staged_sops_yaml(tmp_path):
     w(repo, "lab/gpu/secrets/gpu.sops.yaml", enc_for(SESSION)); g("add", "lab")
     h = subprocess.run(["bash", "scripts/pre-commit.sh"], cwd=repo, capture_output=True, text=True)
     assert "FINDING" not in h.stdout
+
+
+# ---- R8: Phase C PoC secrets isolation ----
+POC_OK = ENC_OK.replace("metadata: {name: s}", "metadata: {name: poc-db, namespace: raglab-poc}")
+
+def test_poc_secret_ok(tmp_path):
+    assert run(tmp_path, w(tmp_path, "lab/secrets/poc.sops.yaml", POC_OK)).returncode == 0
+
+@pytest.mark.parametrize("meta", ["{name: poc-db, namespace: raglab-dev}", "{name: db, namespace: raglab-poc}",
+                                  "{name: poc-db}"])
+def test_poc_secret_wrong_namespace_or_name(tmp_path, meta):
+    r = run(tmp_path, w(tmp_path, "lab/secrets/poc.sops.yaml", ENC_OK.replace("metadata: {name: s}", f"metadata: {meta}")))
+    assert r.returncode == 1 and "PoC secrets must be" in r.stdout
+
+@pytest.mark.parametrize("meta", ["{name: poc-x, namespace: raglab-dev}", "{name: s, namespace: raglab-poc}"])
+def test_other_files_cannot_target_poc(tmp_path, meta):
+    r = run(tmp_path, w(tmp_path, "lab/secrets/dev.sops.yaml", ENC_OK.replace("metadata: {name: s}", f"metadata: {meta}")))
+    assert r.returncode == 1 and "only lab/secrets/poc.sops.yaml" in r.stdout

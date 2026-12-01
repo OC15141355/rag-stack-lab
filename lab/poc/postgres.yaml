@@ -1,0 +1,50 @@
+# Postgres 16 for the PoC (Bifrost needs >= 16 and UTF8). Throwaway: data on emptyDir (sizeLimit bounds the
+# T15 synthetic log rows; the test stops at POC_MAX_DB_BYTES ~1.5 GB). Its ConfigMap is unhashed and the Argo app adds no revision annotation, so a commit
+# does not restart it (a restart wipes the data).
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: poc-postgres, labels: {app: poc-postgres}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: poc-postgres}}
+  template:
+    metadata: {labels: {app: poc-postgres}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: postgres
+          image: postgres:16.11-alpine@sha256:4327b9fd295502f326f44153a1045a7170ddbfffed1c3829798328556cfd09e2
+          args: ["-c", "max_connections=120", "-c", "shared_buffers=96MB", "-c", "work_mem=4MB",
+                 "-c", "maintenance_work_mem=64MB", "-c", "effective_cache_size=256MB", "-c", "max_wal_size=512MB",
+                 "-c", "log_min_duration_statement=5000", "-c", "password_encryption=scram-sha-256"]
+          env:
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - {name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: poc-db, key: POSTGRES_PASSWORD}}}
+            - {name: BIFROST_DB_PASSWORD, valueFrom: {secretKeyRef: {name: poc-db, key: BIFROST_DB_PASSWORD}}}
+            - {name: POC_BROKER_DB_PASSWORD, valueFrom: {secretKeyRef: {name: poc-db, key: POC_BROKER_DB_PASSWORD}}}
+            - {name: POC_DB_PASSWORD_TEAM_A, valueFrom: {secretKeyRef: {name: poc-db, key: POC_DB_PASSWORD_TEAM_A}}}
+            - {name: POC_DB_PASSWORD_TEAM_B, valueFrom: {secretKeyRef: {name: poc-db, key: POC_DB_PASSWORD_TEAM_B}}}
+            - {name: POC_DB_PASSWORD_TEAM_C, valueFrom: {secretKeyRef: {name: poc-db, key: POC_DB_PASSWORD_TEAM_C}}}
+          ports: [{name: pg, containerPort: 5432}]
+          readinessProbe: {exec: {command: [pg_isready, -U, postgres, -h, 127.0.0.1]}, initialDelaySeconds: 5, periodSeconds: 10}
+          livenessProbe: {exec: {command: [pg_isready, -U, postgres, -h, 127.0.0.1]}, initialDelaySeconds: 30, periodSeconds: 30}
+          resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 448Mi, ephemeral-storage: 2Gi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+      volumes:
+        - {name: data, emptyDir: {sizeLimit: 1800Mi}}
+        - {name: run, emptyDir: {sizeLimit: 16Mi}}
+        - {name: init, configMap: {name: poc-postgres-init}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: poc-postgres, labels: {app: poc-postgres}}
+spec:
+  selector: {app: poc-postgres}
+  ports: [{name: pg, port: 5432, targetPort: pg}]

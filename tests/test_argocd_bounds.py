@@ -5,6 +5,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 ARGO = ROOT / "lab" / "argocd"
 ENVS = {"raglab-dev", "raglab-qa", "raglab-prod"}
+POC = "raglab-poc"   # Phase C PoC (temporary): its own app + project destination, same kinds
 
 def load(path):
     return [d for d in yaml.safe_load_all(path.read_text()) if d]
@@ -19,7 +20,8 @@ def test_apps_are_raglab_project_env_namespaces_only():
         assert d["kind"] == "Application", f
         assert d["spec"]["project"] == "raglab", f
         assert d["metadata"]["namespace"] == "raglab-apps", f
-        assert d["spec"]["destination"].get("namespace", "raglab-dev") in ENVS or f.name == "raglab-secrets.yaml", f
+        ns = d["spec"]["destination"].get("namespace", "raglab-dev")
+        assert ns in ENVS or f.name == "raglab-secrets.yaml" or (ns == POC and f.name == "raglab-poc.yaml"), f
         opts = d["spec"].get("syncPolicy", {}).get("syncOptions", [])
         assert not any(o.startswith("CreateNamespace") for o in opts), f
         assert "managedNamespaceMetadata" not in d["spec"].get("syncPolicy", {}), f
@@ -34,7 +36,7 @@ def test_raglab_project_bounds():
     (p,) = load(ARGO / "hand-applied" / "appproject-raglab.yaml")
     s = p["spec"]
     assert s["clusterResourceWhitelist"] == []
-    assert {d["namespace"] for d in s["destinations"]} == ENVS
+    assert {d["namespace"] for d in s["destinations"]} == ENVS | {POC}
     got = {(r["group"], r["kind"]) for r in s["namespaceResourceWhitelist"]}
     assert got == {("", "ConfigMap"), ("", "Secret"), ("", "Service"), ("", "PersistentVolumeClaim"),
                    ("apps", "Deployment"), ("batch", "Job"), ("networking.k8s.io", "NetworkPolicy"),
@@ -103,3 +105,19 @@ def test_application_namespaces_param_set_and_namespace_exists():
 def test_apps_dir_only_yaml_files():
     files = [f for f in (ARGO / "apps").iterdir()]
     assert files and all(f.is_file() and f.suffix == ".yaml" for f in files), files
+
+
+def test_poc_app_bounds():
+    (a,) = load(ARGO / "apps" / "raglab-poc.yaml")
+    assert a["spec"]["source"]["path"] == "lab/poc" and a["spec"]["source"]["targetRevision"] == "main"
+    assert a["spec"]["destination"]["namespace"] == POC and a["spec"]["project"] == "raglab"
+    assert "kustomize" not in a["spec"]["source"], "no revision commonAnnotations: they would restart Postgres/Keycloak"
+    assert "plugin" not in a["spec"]["source"]
+
+
+def test_poc_namespace_and_quota_hand_applied():
+    ns = {d["metadata"]["name"]: d for d in load(ARGO / "hand-applied" / "namespaces.yaml")}
+    assert ns[POC]["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "restricted"
+    (q,) = load(ARGO / "hand-applied" / "raglab-poc-quota.yaml")
+    assert q["kind"] == "ResourceQuota" and q["metadata"]["namespace"] == POC
+    assert q["spec"]["hard"]["limits.memory"] and q["spec"]["hard"]["requests.memory"]

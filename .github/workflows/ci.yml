@@ -34,6 +34,36 @@ jobs:
         run: uv run --with pyyaml python3 lab/catalogue/generate.py --check
       - name: smoke.py copy drift
         run: scripts/sync-smoke.sh && git diff --exit-code lab/envs/base/smoke.py
+      - name: phase C - policy schema + rendered policy.json drift
+        run: uv run --with pyyaml --with jsonschema python3 scripts/poc/render_policy.py --check
+      - name: phase C - exception PR gate (ticket approved, same team, inside the team's block, under ceilings)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "origin/$BASE_REF:lab/poc/policy/policy.yaml" 2>/dev/null; then
+            echo "base branch has no lab/poc/policy/policy.yaml yet: nothing to compare"; exit 0
+          fi
+          # Verifier, renderer, policy model, schema and "Jira" tickets all come from the BASE branch, never the PR.
+          # git archive fails (and so does this step) if any of them is missing on the base: fail closed.
+          base="$RUNNER_TEMP/base"; mkdir -p "$base"
+          git archive "origin/$BASE_REF" scripts/poc lab/poc/src/policy.py lab/poc/policy tests/poc/fixtures/jira | tar -x -C "$base"
+          for f in scripts/poc/jira_to_mr.py scripts/poc/render_policy.py lab/poc/src/policy.py \
+                   lab/poc/policy/policy.schema.json lab/poc/policy/policy.yaml; do
+            [ -f "$base/$f" ] || { echo "base branch lacks $f: failing closed"; exit 1; }
+          done
+          [ -f lab/poc/policy/policy.yaml ] || { echo "the PR removes lab/poc/policy/policy.yaml"; exit 1; }
+          changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          if grep -qx 'lab/poc/policy/policy.yaml' <<<"$changed" && \
+             grep -qE '^(scripts/poc/|lab/poc/src/policy\.py$|lab/poc/policy/policy\.schema\.json$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
+            echo "policy.yaml changed together with gate code (scripts/poc, policy.py, schema or ci.yml): split the PR"; exit 1
+          fi
+          extra=""; case "$HEAD_REF" in policy-exception/*) extra="--require-exception";; esac
+          uv run --with pyyaml --with jsonschema python3 "$base/scripts/poc/jira_to_mr.py" verify \
+            --base "$base/lab/poc/policy/policy.yaml" --head lab/poc/policy/policy.yaml \
+            --fixtures "$base/tests/poc/fixtures/jira" $extra
       - name: helm v4.1.4 (checksum-verified; pinned in reference/platform-gitops/catalogue/platform.yaml)
         run: |
           cd "$RUNNER_TEMP"

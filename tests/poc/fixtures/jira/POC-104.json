@@ -1,0 +1,20 @@
+{
+  "webhookEvent": "jira:issue_updated",
+  "issue": {
+    "key": "POC-104",
+    "fields": {
+      "summary": "approved for team-c only",
+      "status": {
+        "name": "Approved"
+      },
+      "customfield_team": "team-c",
+      "customfield_change": {
+        "type": "add_models",
+        "provider": "mock-upstream",
+        "models": [
+          "mock/large"
+        ]
+      }
+    }
+  }
+}

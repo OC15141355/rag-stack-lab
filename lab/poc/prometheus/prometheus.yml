@@ -1,0 +1,22 @@
+# Raw series are kept: no labeldrop (dropping labels at scrape creates duplicate series and corrupts counters).
+# Each Bifrost pod is scraped separately through the admin proxy (/metrics?target=<pod-ip>:8080), so a pod
+# restart shows up as a new series + counter reset that increase() handles.
+global: {scrape_interval: 15s, scrape_timeout: 10s, evaluation_interval: 15s}
+scrape_configs:
+  - job_name: bifrost
+    metrics_path: /metrics
+    authorization: {type: Bearer, credentials_file: /etc/prometheus/secret/token}
+    dns_sd_configs:
+      - {names: [poc-bifrost-pods.raglab-poc.svc.cluster.local], type: A, port: 8080, refresh_interval: 15s}
+    relabel_configs:
+      - {source_labels: [__address__], target_label: __param_target}
+      - {source_labels: [__param_target], target_label: instance}
+      - {target_label: __address__, replacement: "poc-admin-proxy:8080"}
+  - job_name: poc-services
+    static_configs:
+      - targets: ["poc-reconciler:8080", "poc-revoker:8080", "poc-broker:8080", "poc-mock-upstream:8080"]
+  - job_name: poc-admin-proxy
+    metrics_path: /-/metrics
+    static_configs: [{targets: ["poc-admin-proxy:8080"]}]
+  - job_name: prometheus
+    static_configs: [{targets: ["localhost:9090"]}]

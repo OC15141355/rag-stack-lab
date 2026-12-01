@@ -1,0 +1,50 @@
+# Throwaway Keycloak (dev mode, in-container dev-file store). The realm (users with pinned IDs, groups team-a/b/c
+# + ops, clients, 120 s access tokens, temporary brute-force lockout) is imported from SOPS Secret
+# poc-keycloak-realm on every start, so a restart also resets the realm. Hostname is pinned so every token's
+# issuer is http://poc-keycloak.raglab-poc.svc:8080/realms/poc whichever pod asks.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: poc-keycloak, labels: {app: poc-keycloak}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: poc-keycloak}}
+  template:
+    metadata: {labels: {app: poc-keycloak}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 0, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.4.5@sha256:653852bfdea2be6e958b9e90a976eff1c6de34edd55f2f679bdc48ef16bc528e
+          args: [start-dev, --import-realm]
+          env:
+            - {name: KC_HOSTNAME, value: "http://poc-keycloak.raglab-poc.svc:8080"}
+            - {name: KC_HTTP_ENABLED, value: "true"}
+            - {name: KC_HEALTH_ENABLED, value: "true"}
+            - {name: KC_METRICS_ENABLED, value: "false"}
+            - {name: KC_CACHE, value: local}
+            - {name: JAVA_OPTS_KC_HEAP, value: "-XX:MaxRAMPercentage=45 -XX:InitialRAMPercentage=20"}
+            - {name: KC_BOOTSTRAP_ADMIN_USERNAME, valueFrom: {secretKeyRef: {name: poc-keycloak, key: KC_BOOTSTRAP_ADMIN_USERNAME}}}
+            - {name: KC_BOOTSTRAP_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: poc-keycloak, key: KC_BOOTSTRAP_ADMIN_PASSWORD}}}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: mgmt, containerPort: 9000}
+          startupProbe: {httpGet: {path: /health/started, port: mgmt}, periodSeconds: 10, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /health/ready, port: mgmt}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /health/live, port: mgmt}, periodSeconds: 30, failureThreshold: 4}
+          resources: {requests: {cpu: 200m, memory: 384Mi}, limits: {memory: 704Mi, ephemeral-storage: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+      volumes:
+        - name: realm
+          secret: {secretName: poc-keycloak-realm, items: [{key: poc-realm.json, path: poc-realm.json}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: poc-keycloak, labels: {app: poc-keycloak}}
+spec:
+  selector: {app: poc-keycloak}
+  ports: [{name: http, port: 8080, targetPort: http}]

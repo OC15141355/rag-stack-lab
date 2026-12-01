@@ -1,0 +1,99 @@
+# Grafana OSS: humans log in with Keycloak OIDC (authorisation-code flow); API tests use a Keycloak JWT whose
+# audience is pinned to poc-grafana. auto_assign_org is off; org_mapping places each Keycloak group in its own
+# org (team-a/b/c, ops). The grafana-setup side-car creates the orgs, per-team Postgres data sources (role
+# grafana_team_x: SELECT on poc_usage.team_x_usage only) and dashboards, and keeps Main Org free of data sources.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: poc-grafana, labels: {app: poc-grafana}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: poc-grafana}}
+  template:
+    metadata: {labels: {app: poc-grafana}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 472, runAsGroup: 472, fsGroup: 472, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: grafana
+          image: grafana/grafana:12.3.0@sha256:70d9599b186ce287be0d2c5ba9a78acb2e86c1a68c9c41449454d0fc3eeb84e8
+          env:
+            - {name: GF_SERVER_ROOT_URL, value: "http://poc-grafana.raglab-poc.svc:3000/"}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false"}
+            - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true"}
+            - {name: GF_NEWS_NEWS_FEED_ENABLED, value: "false"}
+            - {name: GF_USERS_AUTO_ASSIGN_ORG, value: "false"}
+            - {name: GF_USERS_ALLOW_ORG_CREATE, value: "false"}
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+            - {name: GF_USERS_VIEWERS_CAN_EDIT, value: "false"}
+            - {name: GF_DATAPROXY_TIMEOUT, value: "30"}
+            - {name: GF_AUTH_TOKEN_ROTATION_INTERVAL_MINUTES, value: "2"}
+            - {name: GF_AUTH_LOGIN_MAXIMUM_INACTIVE_LIFETIME_DURATION, value: "30m"}
+            - {name: GF_AUTH_LOGIN_MAXIMUM_LIFETIME_DURATION, value: "8h"}
+            - {name: GF_AUTH_GENERIC_OAUTH_ENABLED, value: "true"}
+            - {name: GF_AUTH_GENERIC_OAUTH_NAME, value: Keycloak}
+            - {name: GF_AUTH_GENERIC_OAUTH_CLIENT_ID, value: poc-grafana}
+            - {name: GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: poc-keycloak, key: POC_GRAFANA_CLIENT_SECRET}}}
+            - {name: GF_AUTH_GENERIC_OAUTH_SCOPES, value: "openid email profile"}
+            - {name: GF_AUTH_GENERIC_OAUTH_AUTH_URL, value: "http://poc-keycloak.raglab-poc.svc:8080/realms/poc/protocol/openid-connect/auth"}
+            - {name: GF_AUTH_GENERIC_OAUTH_TOKEN_URL, value: "http://poc-keycloak.raglab-poc.svc:8080/realms/poc/protocol/openid-connect/token"}
+            - {name: GF_AUTH_GENERIC_OAUTH_API_URL, value: "http://poc-keycloak.raglab-poc.svc:8080/realms/poc/protocol/openid-connect/userinfo"}
+            - {name: GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP, value: "true"}
+            - {name: GF_AUTH_GENERIC_OAUTH_USE_REFRESH_TOKEN, value: "true"}
+            - {name: GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH, value: preferred_username}
+            - {name: GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH, value: email}
+            - {name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH, value: "'Viewer'"}
+            - {name: GF_AUTH_GENERIC_OAUTH_ORG_ATTRIBUTE_PATH, value: groups}
+            - {name: GF_AUTH_GENERIC_OAUTH_ORG_MAPPING, value: "team-a:team-a:Viewer team-b:team-b:Viewer team-c:team-c:Viewer ops:ops:Viewer"}
+            - {name: GF_AUTH_JWT_ENABLED, value: "true"}
+            - {name: GF_AUTH_JWT_HEADER_NAME, value: X-JWT-Assertion}
+            - {name: GF_AUTH_JWT_JWK_SET_URL, value: "http://poc-keycloak.raglab-poc.svc:8080/realms/poc/protocol/openid-connect/certs"}
+            - {name: GF_AUTH_JWT_EXPECT_CLAIMS, value: '{"iss": "http://poc-keycloak.raglab-poc.svc:8080/realms/poc", "aud": ["poc-grafana"]}'}
+            - {name: GF_AUTH_JWT_USERNAME_CLAIM, value: preferred_username}
+            - {name: GF_AUTH_JWT_EMAIL_CLAIM, value: email}
+            - {name: GF_AUTH_JWT_AUTO_SIGN_UP, value: "true"}
+            - {name: GF_AUTH_JWT_ROLE_ATTRIBUTE_PATH, value: "'Viewer'"}
+            - {name: GF_AUTH_JWT_ORG_ATTRIBUTE_PATH, value: groups}
+            - {name: GF_AUTH_JWT_ORG_MAPPING, value: "team-a:team-a:Viewer team-b:team-b:Viewer team-c:team-c:Viewer ops:ops:Viewer"}
+            - {name: GF_SECURITY_ADMIN_USER, valueFrom: {secretKeyRef: {name: poc-grafana, key: GF_SECURITY_ADMIN_USER}}}
+            - {name: GF_SECURITY_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: poc-grafana, key: GF_SECURITY_ADMIN_PASSWORD}}}
+          ports: [{name: http, containerPort: 3000}]
+          readinessProbe: {httpGet: {path: /api/health, port: http}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /api/health, port: http}, initialDelaySeconds: 60, periodSeconds: 30}
+          resources: {requests: {cpu: 50m, memory: 96Mi}, limits: {memory: 192Mi, ephemeral-storage: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /var/lib/grafana}]
+        - name: grafana-setup
+          image: python:3.12-slim@sha256:a0e2dd78cc679ddfffea960fe45ecfcff9ac2f68d67917a0edfcde5c2100151b
+          command: [python3, -u, /app/grafana_setup.py]
+          env:
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: PORT, value: "8081"}
+            - {name: POC_GRAFANA_URL, value: "http://127.0.0.1:3000"}
+            - {name: POC_PG_HOST, value: poc-postgres}
+            - {name: POC_PROMETHEUS_URL, value: "http://poc-prometheus:9090"}
+            - {name: POC_TEAMS, value: "team-a,team-b,team-c"}
+            - {name: GF_SECURITY_ADMIN_USER, valueFrom: {secretKeyRef: {name: poc-grafana, key: GF_SECURITY_ADMIN_USER}}}
+            - {name: GF_SECURITY_ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: poc-grafana, key: GF_SECURITY_ADMIN_PASSWORD}}}
+            - {name: POC_DB_PASSWORD_TEAM_A, valueFrom: {secretKeyRef: {name: poc-db, key: POC_DB_PASSWORD_TEAM_A}}}
+            - {name: POC_DB_PASSWORD_TEAM_B, valueFrom: {secretKeyRef: {name: poc-db, key: POC_DB_PASSWORD_TEAM_B}}}
+            - {name: POC_DB_PASSWORD_TEAM_C, valueFrom: {secretKeyRef: {name: poc-db, key: POC_DB_PASSWORD_TEAM_C}}}
+          ports: [{name: setup, containerPort: 8081}]
+          resources: {requests: {cpu: 10m, memory: 24Mi}, limits: {memory: 48Mi, ephemeral-storage: 16Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsUser: 1000, runAsGroup: 1000, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: src, mountPath: /app, readOnly: true}]
+      volumes:
+        - {name: data, emptyDir: {sizeLimit: 192Mi}}
+        - {name: src, configMap: {name: poc-src}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: poc-grafana, labels: {app: poc-grafana}}
+spec:
+  selector: {app: poc-grafana}
+  ports:
+    - {name: http, port: 3000, targetPort: http}
+    - {name: setup, port: 8081, targetPort: setup}

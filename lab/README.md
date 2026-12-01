@@ -120,12 +120,12 @@ Ubuntu 24.04 cloud image on dir storage backed by a dedicated ext4 LV.
      sha256sum -c SHA256SUMS --ignore-missing'
    scp -O ~/.ssh/id_ed25519.pub hv-01:/root/raglab-img/pubkey    # --sshkeys needs the file on hv-01
    ```
-4. Create the VM (2 vCPU, 5 GiB, no ballooning, low CPU weight, IO caps, not started on boot), import the image
+4. Create the VM (2 vCPU, 8 GiB, no ballooning, low CPU weight, IO caps, not started on boot), import the image
    to `raglab` storage, size the disk to 13G, add a cloud-init drive on the same storage, set `ciuser=ubuntu`, your
    SSH public key, and `ipconfig0 ip=dhcp`:
    ```bash
    ssh hv-01 'set -e
-   qm create 101 --name raglab --cores 2 --memory 5120 --balloon 0 --cpuunits 50 --onboot 0 \
+   qm create 101 --name raglab --cores 2 --memory 8192 --balloon 0 --cpuunits 50 --onboot 0 \
      --net0 virtio,bridge=vmbr0 --scsihw virtio-scsi-pci --ostype l26 --agent 1
    qm importdisk 101 /root/raglab-img/noble-server-cloudimg-amd64.img raglab --format raw
    qm set 101 --scsi0 raglab:101/vm-101-disk-0.raw,mbps_wr=50,iops_wr=500 --boot order=scsi0
@@ -133,7 +133,9 @@ Ubuntu 24.04 cloud image on dir storage backed by a dedicated ext4 LV.
    qm set 101 --ide2 raglab:cloudinit --ciuser ubuntu --sshkeys /root/raglab-img/pubkey --ipconfig0 ip=dhcp
    qm config 101 | grep -E "^(cores|memory|cpuunits|onboot|scsi0|balloon)"'
    ```
-   Adjust the bridge name to hv-01. Expect `cores: 2`, `memory: 5120`, `cpuunits: 50`, `agent: 1`, disk on `raglab:`
+   (8 GiB since Phase C: the `raglab-poc` namespace adds ~3 GiB of limits. An existing 5 GiB VM is resized while
+   stopped: `ssh hv-01 'qm set 101 --memory 8192 && qm config 101 | grep ^memory'`.)
+   Adjust the bridge name to hv-01. Expect `cores: 2`, `memory: 8192`, `cpuunits: 50`, `agent: 1`, disk on `raglab:`
    with `mbps_wr=50,iops_wr=500`; `onboot` absent means 0 (the default is not printed).
    Do NOT add the VM to any vzdump backup job. Do NOT snapshot it. The cloud image has no qemu-guest-agent; with
    `--agent 1` the bootstrap (2.3 step 1) installs it. Until then `qm shutdown` fails (see Stop).

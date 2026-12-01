@@ -1,0 +1,21 @@
+{
+  "webhookEvent": "jira:issue_updated",
+  "issue": {
+    "key": "POC-101",
+    "fields": {
+      "summary": "team-a needs mock/premium for an evaluation",
+      "status": {
+        "name": "Approved"
+      },
+      "customfield_team": "team-a",
+      "customfield_change": {
+        "type": "add_models",
+        "provider": "mock-upstream",
+        "models": [
+          "mock/premium"
+        ],
+        "expires": "2027-03-31"
+      }
+    }
+  }
+}

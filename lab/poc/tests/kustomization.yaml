@@ -1,0 +1,5 @@
+# Operator-applied test Jobs (not synced by Argo). Uses ConfigMaps poc-test-src and poc-policy from lab/poc.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: raglab-poc
+resources: [jobs.yaml]

@@ -1,0 +1,125 @@
+{
+  "client": {
+    "allow_direct_keys": false,
+    "delete_expired_virtual_keys": false,
+    "disable_content_logging": false,
+    "enable_logging": true,
+    "enforce_auth_on_inference": true,
+    "log_retention_days": 7
+  },
+  "config_store": {
+    "config": {
+      "db_name": "bifrost_config",
+      "host": "poc-postgres",
+      "max_idle_conns": 2,
+      "max_open_conns": 10,
+      "password": "env.BIFROST_PG_PASSWORD",
+      "port": "5432",
+      "ssl_mode": "disable",
+      "user": "bifrost"
+    },
+    "enabled": true,
+    "type": "postgres"
+  },
+  "encryption_key": "env.BIFROST_ENCRYPTION_KEY",
+  "governance": {
+    "auth_config": {
+      "admin_password": "env.BIFROST_ADMIN_PASSWORD",
+      "admin_username": "env.BIFROST_ADMIN_USER",
+      "is_enabled": true
+    },
+    "pricing_overrides": [
+      {
+        "id": "po-mock-upstream",
+        "match_type": "wildcard",
+        "name": "mock upstream pricing (non-zero cost for budget tests)",
+        "pattern": "mock/*",
+        "pricing_patch": "{\"input_cost_per_token\": 2e-06, \"output_cost_per_token\": 8e-06}",
+        "provider_id": "mock-upstream",
+        "request_types": [
+          "chat_completion",
+          "chat_completion_stream"
+        ],
+        "scope_kind": "provider"
+      }
+    ]
+  },
+  "logs_store": {
+    "config": {
+      "db_name": "bifrost_logs",
+      "host": "poc-postgres",
+      "matview_refresh_interval": "1m",
+      "max_idle_conns": 2,
+      "max_open_conns": 10,
+      "password": "env.BIFROST_PG_PASSWORD",
+      "port": "5432",
+      "ssl_mode": "disable",
+      "user": "bifrost"
+    },
+    "enabled": true,
+    "type": "postgres"
+  },
+  "providers": {
+    "mock-upstream": {
+      "custom_provider_config": {
+        "allowed_requests": {
+          "chat_completion": true,
+          "chat_completion_stream": true,
+          "list_models": true
+        },
+        "base_provider_type": "openai"
+      },
+      "keys": [
+        {
+          "models": [
+            "mock/small",
+            "mock/large",
+            "mock/premium"
+          ],
+          "name": "mock-upstream",
+          "value": "env.MOCK_UPSTREAM_KEY",
+          "weight": 1
+        }
+      ],
+      "network_config": {
+        "allow_private_network": true,
+        "base_url": "http://poc-mock-upstream.raglab-poc.svc.cluster.local:8080",
+        "default_request_timeout_in_seconds": 60
+      },
+      "store_raw_request_response": false
+    },
+    "nvidia-hosted": {
+      "custom_provider_config": {
+        "allowed_requests": {
+          "chat_completion": true,
+          "chat_completion_stream": true,
+          "list_models": true
+        },
+        "base_provider_type": "openai"
+      },
+      "keys": [
+        {
+          "aliases": {
+            "chat/glm": "z-ai/glm-5.3-flash",
+            "chat/nemotron": "nvidia/nemotron-3.5-lightning-30b-a3b"
+          },
+          "models": [
+            "chat/glm",
+            "chat/nemotron"
+          ],
+          "name": "nvidia-poc",
+          "value": "env.NVIDIA_API_KEY",
+          "weight": 1
+        }
+      ],
+      "network_config": {
+        "base_url": "https://integrate.api.nvidia.com",
+        "default_request_timeout_in_seconds": 300,
+        "stream_idle_timeout_in_seconds": 300
+      },
+      "store_raw_request_response": false
+    }
+  },
+  "source_of_truth": "split",
+  "version": 2
+}

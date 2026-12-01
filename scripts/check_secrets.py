@@ -15,6 +15,8 @@ Rules:
      path_regex matches it (sops semantics), so a GPU-session file can never carry the Phase A key
      and vice versa and carry no pgp/kms/gcp_kms/azure_kv/hc_vault/key_groups entries; a missing .sops.yaml
      under --root is itself a finding (fails closed)
+  R8 Phase C PoC isolation: every Secret in lab/secrets/poc.sops.yaml is in namespace raglab-poc and named
+     poc-*; no other secrets file may target raglab-poc or use a poc-* name
 Exit 0 clean, 1 findings, 2 usage.
 """
 from __future__ import annotations
@@ -38,6 +40,7 @@ SOPS_KEYS = {"kms", "gcp_kms", "azure_kv", "hc_vault", "age", "pgp", "lastmodifi
 PLAIN_OK = {("apiVersion",), ("kind",), ("type",), ("metadata", "name"), ("metadata", "namespace")}
 NON_AGE = ("pgp", "kms", "gcp_kms", "azure_kv", "hc_vault", "key_groups")
 SECRET_DIRS = ("lab/secrets/", "lab/gpu/secrets/")
+POC_FILE, POC_NS, POC_PREFIX = "lab/secrets/poc.sops.yaml", "raglab-poc", "poc-"
 
 def secrets_dir(rel: str) -> str | None:
     return next((d for d in SECRET_DIRS if rel.startswith(d)), None)
@@ -134,6 +137,12 @@ def check_secret_file(rel: str, text: str) -> list[str]:
                 bad = True
         if bad:
             out.append(f"{rel}: value outside sops block is not ENC[...]")
+        md = d.get("metadata") if isinstance(d.get("metadata"), dict) else {}
+        name, ns = str(md.get("name", "")), md.get("namespace")
+        if rel == POC_FILE and (ns != POC_NS or not name.startswith(POC_PREFIX)):
+            out.append(f"{rel}: PoC secrets must be in namespace {POC_NS} and named {POC_PREFIX}* ({name!r})")
+        if rel != POC_FILE and (ns == POC_NS or name.startswith(POC_PREFIX)):
+            out.append(f"{rel}: only {POC_FILE} may hold {POC_NS} / {POC_PREFIX}* secrets ({name!r})")
         if enc == 0:
             out.append(f"{rel}: sops block present but nothing encrypted")
     return out
