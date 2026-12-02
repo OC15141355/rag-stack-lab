@@ -1,0 +1,51 @@
+version: 1
+providers:
+  mock-upstream:
+    models: [mock/small, mock/large, mock/premium]
+  nvidia-hosted:
+    models: [chat/nemotron, chat/glm]
+key_defaults: {expires_days: 90, keys_per_user: 3}
+ceilings:
+  team_budget_usd: 1000
+  team_requests_per_min: 1200
+  team_tokens_per_min: 2000000
+  key_budget_usd: 50
+  requests_per_min: 600
+  tokens_per_min: 1000000
+  keys_per_user: 5
+  exception_models: [mock/large, mock/premium, chat/glm]
+tiers:
+  standard:
+    models:
+      mock-upstream: [mock/small]
+      nvidia-hosted: [chat/nemotron]
+    key_budget: {max_usd: 5, reset: 1M}
+    key_rate_limit: {requests_per_min: 123, tokens_per_min: 200000}
+  power:
+    models:
+      mock-upstream: [mock/small, mock/large]
+      nvidia-hosted: [chat/nemotron, chat/glm]
+    key_budget: {max_usd: 20, reset: 1M}
+    key_rate_limit: {requests_per_min: 300, tokens_per_min: 500000}
+teams:
+  team-a:
+    group: team-a
+    tiers: [standard, power]
+    default_tier: standard
+    budget: {max_usd: 200, reset: 1M}
+    rate_limit: {requests_per_min: 600, tokens_per_min: 1000000}
+    exceptions: []
+  team-b:
+    group: team-b
+    tiers: [standard]
+    default_tier: standard
+    budget: {max_usd: 100, reset: 1M}
+    rate_limit: {requests_per_min: 600, tokens_per_min: 1000000}
+    exceptions: []
+  team-c:
+    group: team-c
+    tiers: [standard]
+    default_tier: standard
+    budget: {max_usd: 500, reset: 1M}
+    rate_limit: {requests_per_min: 1200, tokens_per_min: 2000000}
+    exceptions: []
