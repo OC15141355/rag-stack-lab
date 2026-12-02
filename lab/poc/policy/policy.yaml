@@ -34,7 +34,11 @@ teams:
     default_tier: standard
     budget: {max_usd: 200, reset: 1M}
     rate_limit: {requests_per_min: 600, tokens_per_min: 1000000}
-    exceptions: []
+    exceptions:
+    - ticket: POC-101
+      models:
+        mock-upstream: [mock/premium]
+      expires: '2027-03-31'
   team-b:
     group: team-b
     tiers: [standard]

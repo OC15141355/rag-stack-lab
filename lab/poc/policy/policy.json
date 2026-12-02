@@ -39,7 +39,17 @@
         "reset": "1M"
       },
       "default_tier": "standard",
-      "exceptions": [],
+      "exceptions": [
+        {
+          "expires": "2027-03-31",
+          "models": {
+            "mock-upstream": [
+              "mock/premium"
+            ]
+          },
+          "ticket": "POC-101"
+        }
+      ],
       "group": "team-a",
       "rate_limit": {
         "requests_per_min": 600,
