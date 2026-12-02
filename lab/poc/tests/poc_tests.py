@@ -871,8 +871,11 @@ def t6(st: State, r: Result):
         syn.append(st.g.create_key({"name": gov.key_name("team-a", "standard", sub, "cb"), "team_id": team_a,
                                     "metadata": {"owner_sub": sub, "team": "team-a", "tier": "standard", "label": "cb",
                                                  "poc_synthetic": "true"}})["id"])
+    t_created = time.time()
+    # Only a cycle that STARTED after the synthetic keys exist can judge the breaker (live run 3: an earlier "ok"
+    # cycle that predated them was accepted, so the check failed although no synthetic key was revoked).
     res = wait_for(lambda: (lambda s: s if (s.get("last") or {}).get("outcome") in ("breaker_unknown", "ok") and
-                            s["last"]["started"] > time.time() - 60 else None)(status_of(REVOKER)), 180, 3)
+                            s["last"]["started"] >= t_created else None)(status_of(REVOKER)), 180, 3)
     last = (res or {}).get("last") or {}
     r.check("circuit breaker trips on a mass-unknown event", last.get("outcome") == "breaker_unknown", last)
     r.check("no synthetic key revoked while tripped", all(gov.is_active(st.g.get_key(i)) for i in syn))
