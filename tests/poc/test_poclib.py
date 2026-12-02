@@ -212,3 +212,28 @@ def test_jwks_ignores_encryption_keys():
     cache = poclib.JwksCache("x", fetch=lambda u: {"keys": [enc]}, min_refresh=0)
     with pytest.raises(poclib.JwtError, match="unknown signing key"):
         poclib.verify_jwt(KEY.sign(claims()), cache, ISSUER, "poc-broker")
+
+
+
+def test_list_keys_reads_every_page_when_server_caps_page_size():
+    """Found live: Bifrost caps pages at 100; asking for 500 and stopping on a 'short' page saw 100 of 5,791 keys."""
+    import gov
+    from fakes import FakeBifrost, proxied
+    fake = FakeBifrost()
+    http, _ = proxied(fake)
+    g = gov.Gov("http://proxy", "tok-tester", http=http, page=500)
+    for i in range(250):
+        g.create_key({"name": f"k{i}", "metadata": {"poc_synthetic": "true"}})
+    assert len(g.list_keys()) == 250
+
+
+def test_list_keys_refuses_a_partial_read():
+    """If the server reports more keys than were read, raise (callers act on the list: fail safe)."""
+    import gov, pytest
+    pages = [{"virtual_keys": [{"id": str(i)} for i in range(100)], "total_count": 300}, {"virtual_keys": [], "total_count": 300}]
+    calls = []
+    class G(gov.Gov):
+        def call(self, method, path, params=None, body=None):
+            calls.append(params); return pages[min(len(calls) - 1, 1)]
+    with pytest.raises(gov.GovError):
+        G("http://x", "t").list_keys()

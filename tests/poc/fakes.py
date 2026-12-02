@@ -78,7 +78,8 @@ class FakeBifrost:
                         items = [x for x in items if x["metadata"].get(k[9:]) == v]
                     elif k == "team_id":
                         items = [x for x in items if x.get("team_id") == v]
-                off, lim = int(q.get("offset", 0)), int(q.get("limit", 100))
+                # Real Bifrost v2.6 caps a page at 100 whatever limit is asked (found live, 2026-12-02).
+                off, lim = int(q.get("offset", 0)), min(int(q.get("limit", 100)), 100)
                 page = copy.deepcopy(items[off:off + lim])
                 if self.list_without_team_id:
                     for x in page:
