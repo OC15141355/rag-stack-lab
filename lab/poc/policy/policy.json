@@ -110,7 +110,7 @@
         "reset": "1M"
       },
       "key_rate_limit": {
-        "requests_per_min": 122,
+        "requests_per_min": 123,
         "tokens_per_min": 200000
       },
       "models": {
