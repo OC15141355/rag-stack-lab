@@ -75,6 +75,22 @@
       "tiers": [
         "standard"
       ]
+    },
+    "team-c": {
+      "budget": {
+        "max_usd": 500,
+        "reset": "1M"
+      },
+      "default_tier": "standard",
+      "exceptions": [],
+      "group": "team-c",
+      "rate_limit": {
+        "requests_per_min": 1200,
+        "tokens_per_min": 2000000
+      },
+      "tiers": [
+        "standard"
+      ]
     }
   },
   "tiers": {

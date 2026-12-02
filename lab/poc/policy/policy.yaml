@@ -46,3 +46,10 @@ teams:
     budget: {max_usd: 100, reset: 1M}
     rate_limit: {requests_per_min: 600, tokens_per_min: 1000000}
     exceptions: []
+  team-c:
+    group: team-c
+    tiers: [standard]
+    default_tier: standard
+    budget: {max_usd: 500, reset: 1M}
+    rate_limit: {requests_per_min: 1200, tokens_per_min: 2000000}
+    exceptions: []
