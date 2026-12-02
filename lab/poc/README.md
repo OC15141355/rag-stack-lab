@@ -52,22 +52,24 @@ kubectl -n raglab-poc logs job/poc-user-probe
 To run a subset, apply a local copy with `POC_TESTS=T1,T4` (comma list). Results: JSON between `POC-RESULT-BEGIN` /
 `POC-RESULT-END` per test, a summary between `POC-SUMMARY-*`, and table `poc_tests.results` in Postgres.
 
-Operator actions are printed as `POC-ACTION {...}`; the runner waits up to `POC_ACTION_TIMEOUT` (900 s) for the
+Operator actions are printed as `POC-ACTION {...}`; the runner waits up to `POC_ACTION_TIMEOUT` (900 s; `POC_PR_ACTION_TIMEOUT` 1800 s for actions that need a
+PR + CI + merge: T2, T8, T9, T15) for the
 effect. `POC_SKIP_ACTIONS=1` marks them BLOCKED instead.
 
 | Test | Action asked for |
 |---|---|
 | T2 | merge a policy change touching team-a keys (e.g. standard `requests_per_min` 120 -> 121) |
-| T3 | `kubectl -n raglab-poc rollout restart deploy/poc-bifrost` |
+| T3 | `kubectl -n raglab-poc rollout restart deploy/poc-bifrost` (replica-aware: all current pods must be replaced) |
 | T6 | `kubectl -n raglab-poc label pod -l app=poc-revoker poc-kc-block=1 --overwrite`, later `... poc-kc-block-` |
 | T8 | `scripts/poc/jira_to_mr.py build --ticket tests/poc/fixtures/jira/POC-101.json --open-pr`, CI green, merge; compare pod UIDs before/after |
 | T9 | merge a PR removing `teams.team-c` (revert afterwards) |
-| T13 | delete ONE `poc-bifrost` pod mid-window |
+| T13 | delete ONE `poc-bifrost` pod mid-window (with one replica: that pod) |
 | T15 | merge a policy change touching every key (e.g. standard `key_budget.max_usd` 5 -> 6) |
 
 T12 pod-log check: `kubectl -n raglab-poc logs --all-containers -l 'app in (poc-broker,poc-admin-proxy,poc-reconciler,poc-revoker,poc-bifrost)' --tail=-1 | grep -cE 'sk-bf-[A-Za-z0-9_-]{8,}'` must print 0.
 
-T14 mitigation lever: if a disabled key keeps working on the other replica, set `POC_PROXY_FANOUT=put` on
+T14 runs one replica by decision (live run 1): with one pod it reports `SEE-EVIDENCE` and cites the recorded
+two-replica probe. Statuses also include `INCONCLUSIVE` (e.g. T2's rate-limit window rolled). Mitigation lever: if a disabled key keeps working on the other replica, set `POC_PROXY_FANOUT=put` on
 `poc-admin-proxy` (replays each successful PUT on every pod) and re-run T14 + T6.
 
 ## Known limitations (recorded, not fixed)
