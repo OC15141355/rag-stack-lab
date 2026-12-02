@@ -10,6 +10,7 @@ from fakes import FakeBifrost, proxied
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = json.loads((ROOT / "lab/poc/policy/policy.json").read_text())
+STD = POLICY["tiers"]["standard"]  # fixtures derive from the policy, so a policy change never breaks them
 
 
 @pytest.fixture
@@ -29,8 +30,9 @@ def add_key(fake, broker_gov, team="team-a", tier="standard", sub="s1", label="k
         "name": gov.key_name(team, tier, sub, label), "team_id": tid,
         "provider_configs": [{"provider": p, "allowed_models": m, "weight": 1, "key_ids": ["*"]}
                              for p, m in (models or {"mock-upstream": ["mock/small"], "nvidia-hosted": ["chat/nemotron"]}).items()],
-        "budgets": [{"max_limit": 5.0, "reset_duration": "1M"}],
-        "rate_limit": {"request_max_limit": 120, "request_reset_duration": "1m", "token_max_limit": 200000,
+        "budgets": [{"max_limit": float(STD["key_budget"]["max_usd"]), "reset_duration": STD["key_budget"]["reset"]}],
+        "rate_limit": {"request_max_limit": STD["key_rate_limit"]["requests_per_min"], "request_reset_duration": "1m",
+                       "token_max_limit": STD["key_rate_limit"]["tokens_per_min"],
                        "token_reset_duration": "1m"},
         "metadata": {"owner_sub": sub, "team": team, "tier": tier, "label": label}})
 
