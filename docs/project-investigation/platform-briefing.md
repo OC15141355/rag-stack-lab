@@ -43,6 +43,8 @@ the traps we hit doing it for real.
 2. Bifrost as the single entry point for model traffic: yes/no.
 3. Accept the re-scoped and new tickets: yes/no.
 4. **New:** adopt the one-`main`, folder-per-environment structure and its stepwise migration (§4): yes/no.
+5. **New:** the gateway operating model: self-service keys inside policy kept in git, on **Bifrost Enterprise**, after a
+   one-day trial of the points open source failed (§5.6, page 11): yes/no.
 
 **Effort:** about 30-50 person-days for phases 0-5 of the recommended path across DEV/QA/PROD (the phases sum to
 28-52), plus 2-15 for the NeMo-layer phase depending on retire-or-keep; building the original tickets on the sunset
@@ -197,7 +199,17 @@ empty answers.
   (`force_reasoning_only_models_to_responses`): set it deliberately.
 - Bifrost's container must not be given `args` (they break its entrypoint); configure with `APP_*` environment variables.
 
-### 5.6 Onboarding checklist for a new backend (what "plug in" really means)
+### 5.6 Operating model for ~10,000 users (live proof of concept, page 11)
+
+Tested: self-service keys bound to Keycloak identity, inside policy defined in git (teams, tiers, models, budgets,
+limits), approvals only for exceptions, automatic revocation, team-isolated Grafana. **The mechanics work**
+(offboarding in 30-41 s, movers in 30 s, drift corrected without resetting spend, team isolation held under SQL and API
+attempts). **But open-source Bifrost cannot run it highly available:** replicas do not share key state, so a disabled
+key kept working on the other replica. It also needs ~87 KB of memory per key (~4.9 GiB at 50k) and a policy change
+rewrites every key (12.8 min for 10k). Recommendation: **the policy-as-code approach on Bifrost Enterprise**, confirmed by
+a one-day trial on exactly those points; users get the self-service portal, and the policy stays in git.
+
+### 5.7 Onboarding checklist for a new backend (what "plug in" really means)
 
 1. Catalogue entry → generated provider (base URL, aliases, `allowed_requests`, `allow_private_network` if in-cluster).
 2. `/v1/models` lists it under its served name.
@@ -239,6 +251,11 @@ Findings, each now a default in the design:
 
 Plus from this round (§5): thinking switches dropped without the pass-through header; the per-key rate limit did not
 hold in our concurrent-burst test.
+
+**Phase C (gateway governance proof of concept, page 11/12):** open-source Bifrost replicas do not share governance
+state; the key-list API caps pages at 100 (a client that trusted its page size acted on 100 of 5,791 keys while
+reporting success); provider configs without `key_ids` deny everything; Prometheus over-counted requests by 64% across
+a restart while the request log was exact; a team user could lift the database query timeout from Grafana.
 
 ---
 
@@ -300,7 +317,12 @@ weights from a pre-staged volume, air-gapped.
 5. "Bifrost gives us one OpenAI-compatible endpoint and normalises reasoning output. Each backend still needs
    configuring, reasoning switches need a pass-through header, SSO is Enterprise-only, and its rate limits should be
    treated as fair-use, not overload protection."
-6. "Decisions needed: freeze NeMo, Bifrost as the single entry point, the re-scoped tickets, and the repo structure."
+6. "For 10,000 users: self-service keys inside policy kept in git works, proven live. Open source can't run it highly
+   available, so the answer is Enterprise with our policy-as-code on top, after a one-day trial."
+7. "Dashboards: Prometheus for health, the request log for usage and cost (Prometheus over-counted by 64% across a
+   restart). NIM metrics aren't lost if Prometheus scrapes them; prompts need their own restricted, audited store."
+8. "Decisions needed: freeze NeMo, Bifrost as the single entry point, the re-scoped tickets, the repo structure, and
+   the gateway edition (Enterprise trial)."
 
 ---
 
@@ -323,6 +345,9 @@ needs. **SOPS + age:** encrypted secrets in git. Full glossary: page C.
 | Reference design and its review triage | `docs/superpowers/specs/2026-11-26-platform-gitops-lifecycle-design.md` |
 | Working template | `reference/platform-gitops/` |
 | How Argo CD integrates (app-of-apps, projects, sync per env, health, secrets) | `docs/project-investigation/confluence/10-argo-cd-integration.md` |
+| Bifrost operating model evaluation (A / B / C-OSS / C-Ent) | `docs/project-investigation/confluence/11-bifrost-operating-model-evaluation.md` |
+| Dashboards, observability, prompt retention | `docs/project-investigation/confluence/12-dashboards-observability-retention.md` |
+| Gateway governance proof of concept (results) | `docs/raglab-phase-c-findings.md` |
 | Lab evidence | `docs/raglab-phase-a-findings.md`, `docs/raglab-phase-b-findings.md` |
 | Bifrost evidence | `docs/research/2026-11-29-bifrost-live-tests.md`, `docs/research/2026-11-29-bifrost-gateway-research.md` |
 | NVIDIA lifecycle research | `docs/research/2026-11-26-lifecycle-gitops-research.md` |
