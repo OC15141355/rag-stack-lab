@@ -27,6 +27,7 @@ spec:
             - {name: POC_TESTS, value: all}
             - {name: POC_RESET, value: "1"}
             - {name: POC_ACTION_TIMEOUT, value: "900"}
+            - {name: POC_PR_ACTION_TIMEOUT, value: "1800"}
             - {name: POC_SCALE_KEYS, value: "2000,10000"}
             - {name: POC_SCALE_LOG_ROWS, value: "1000000"}
             - {name: POC_MAX_DB_BYTES, value: "1500000000"}

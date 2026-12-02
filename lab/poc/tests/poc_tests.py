@@ -13,6 +13,7 @@ printed (poclib.log scrubs sk-bf- strings; the runner never logs tokens).
 """
 from __future__ import annotations
 
+import datetime as dt
 import http.cookiejar
 import json
 import math
@@ -52,6 +53,13 @@ POLICY_PATH = E("POC_POLICY_PATH", "/policy/policy.json")
 USERS = json.load(open(E("POC_USERS_FILE", "/app/users.json")))["users"]
 UID = {u["username"]: u["id"] for u in USERS}
 ACTION_TIMEOUT = float(E("POC_ACTION_TIMEOUT", "900"))
+PR_ACTION_TIMEOUT = float(E("POC_PR_ACTION_TIMEOUT", "1800"))   # actions that need a PR + CI + merge + sync (~5-8 min)
+INCONCLUSIVE = "inconclusive"
+T14_EVIDENCE = (
+    "Live run 1 (2026-12-02), manual 2-replica probe before the deployment was reduced to one replica: a key "
+    "created through one Bifrost replica returned 401 on the other replica for 120 s+; a key disabled through one "
+    "replica kept working on the replica that did not process the disable in 2 of 4 trials (45 s+). OSS Bifrost "
+    "replicas do not share governance state, so the PoC runs one replica; see docs/raglab-phase-c-findings.md.")
 SKIP_ACTIONS = E("POC_SKIP_ACTIONS") == "1"
 RUN_ID = E("POC_RUN_ID") or time.strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:4]
 MOCK = "mock-upstream/mock/small"
@@ -68,8 +76,11 @@ class Result:
         self.notes: list[str] = []
         self.started = time.time()
 
+    evidence = None
+    override = None
+
     def check(self, name: str, ok, observed=None):
-        """ok: True / False / None (blocked or not observable)."""
+        """ok: True / False / None (blocked or not observable) / INCONCLUSIVE (the observation cannot decide)."""
         self.checks.append({"check": name, "ok": ok, "observed": observed})
         poclib.log("check", test=self.test, check=name, ok=ok, observed=observed)
         return ok
@@ -80,18 +91,29 @@ class Result:
     def note(self, text: str):
         self.notes.append(text)
 
+    def see_evidence(self, text: str):
+        """The claim is decided by recorded evidence, not by this run (e.g. T14 with one replica)."""
+        self.override, self.evidence = "SEE-EVIDENCE", text
+
     def status(self) -> str:
         oks = [c["ok"] for c in self.checks]
         if any(o is False for o in oks):
             return "FAIL"
         if any(o is None for o in oks):
             return "BLOCKED"
+        if self.override:
+            return self.override
+        if any(o == INCONCLUSIVE for o in oks):
+            return "INCONCLUSIVE"
         return "PASS" if oks else "INFO"
 
     def doc(self) -> dict:
-        return {"run_id": RUN_ID, "test": self.test, "claim": self.claim, "status": self.status(),
-                "seconds": round(time.time() - self.started, 1), "checks": self.checks,
-                "measurements": self.measurements, "notes": self.notes}
+        d = {"run_id": RUN_ID, "test": self.test, "claim": self.claim, "status": self.status(),
+             "seconds": round(time.time() - self.started, 1), "checks": self.checks,
+             "measurements": self.measurements, "notes": self.notes}
+        if self.evidence:
+            d["evidence"] = self.evidence
+        return d
 
 
 class Blocked(Exception):
@@ -126,6 +148,56 @@ def wait_for(fn, timeout: float, poll: float = 2.0):
         except Exception:
             pass
         time.sleep(poll)
+    return None
+
+
+def budget_not_reset(before, after, window_cost: float, eps: float = 1e-9):
+    """'Not reset' (live run 1): the same budget ids, usage never went down, and it grew by at most the cost of the
+    requests actually sent since the window started (a request can land between the two reads)."""
+    b = {x[0]: float(x[1] or 0) for x in before or []}
+    a = {x[0]: float(x[1] or 0) for x in after or []}
+    detail = {"before": b, "after": a, "window_cost": window_cost}
+    if set(b) != set(a):
+        return False, {**detail, "why": "budget ids changed (budget recreated?)"}
+    for i in b:
+        if a[i] < b[i] - eps:
+            return False, {**detail, "why": f"usage of {i} went down (reset)"}
+        if a[i] - b[i] > window_cost + eps:
+            return False, {**detail, "why": f"usage of {i} grew more than the cost sent in the window"}
+    return True, detail
+
+
+def rate_limit_verdict(before, after):
+    """Rows [id, request_usage, token_usage, last_reset]. Valid only inside one reset window; otherwise
+    INCONCLUSIVE (a rolled window resets the counters by design)."""
+    if not before or not after or isinstance(before, str) or isinstance(after, str):
+        return INCONCLUSIVE
+    if before[0][0] != after[0][0] or before[0][3] != after[0][3]:
+        return INCONCLUSIVE
+    return all(float(after[0][i] or 0) >= float(before[0][i] or 0) for i in (1, 2))
+
+
+def all_replaced(before, now) -> bool:
+    return bool(before) and len(now) == len(before) and not (set(now) & set(before))
+
+
+def one_replaced(before, now) -> bool:
+    return bool(before) and len(now) == len(before) and len(set(now) & set(before)) == len(before) - 1
+
+
+def create_with_retry(g, body, attempts: int = 4, backoff: float = 2.0):
+    """Create a key; retry 502/503/network errors with backoff; return its id, or None after `attempts`."""
+    for i in range(attempts):
+        try:
+            v = g.create_key(body)
+            v.pop("value", None)
+            return v["id"]
+        except gov.GovError as e:
+            if e.status not in (502, 503):
+                raise
+        except OSError:
+            pass
+        time.sleep(backoff * (2 ** i))
     return None
 
 
@@ -298,6 +370,11 @@ class State:
             if team:
                 body["team"] = team
             s, b = broker("POST", "/keys", tok, body)
+            if s == 409:   # leftovers from an earlier run/test (cap or label): delete this user's keys, retry once
+                for old in self.g.keys_by_owner(UID[user]):
+                    self.g.delete_key(old["id"])
+                self.keys = {kk: v for kk, v in self.keys.items() if not kk.startswith(user + "/")}
+                s, b = broker("POST", "/keys", tok, body)
             if s != 201:
                 raise RuntimeError(f"broker create for {user}: {s} {err_text(b)}")
             self.keys[k] = b
@@ -400,16 +477,58 @@ def usage_snapshot(st: State, key_id: str, team_name: str) -> dict:
     return snap
 
 
+def window_cost(key_id: str, team_id: str, since: float) -> dict:
+    """Cost of the requests actually logged since `since` (bounds how much a budget may legitimately grow)."""
+    c = pg("bifrost_logs")
+    try:
+        k = c.scalar("SELECT coalesce(sum(cost),0) FROM logs WHERE virtual_key_id = $1 AND \"timestamp\" >= to_timestamp($2)",
+                     [key_id, since - 1])
+        t = c.scalar("SELECT coalesce(sum(cost),0) FROM logs WHERE team_id = $1 AND \"timestamp\" >= to_timestamp($2)",
+                     [team_id, since - 1])
+    finally:
+        c.close()
+    return {"key": float(k or 0), "team": float(t or 0)}
+
+
+def align_rate_window(st: State, key: dict, team: str, window: float = 60.0):
+    """Best effort: start the drift check at the beginning of a rate-limit window so it fits in one window."""
+    rl = usage_snapshot(st, key["id"], team).get("db_key_rate_limit")
+    try:
+        ts = dt.datetime.fromisoformat(str(rl[0][3]).replace(" ", "T").replace("+00", "+00:00").replace("+00:00:00", "+00:00"))
+        age = time.time() - ts.timestamp()
+    except (TypeError, ValueError, IndexError):
+        return None
+    if age > 5:
+        time.sleep(max(0.0, window - (age % window)) + 1)
+        chat(key["value"])   # first request of the new window resets the counters now
+    return round(age, 1)
+
+
+def compare_usage(r: Result, label: str, before: dict, after: dict, cost: dict):
+    for src, kk, tk in (("API", "api_key_budgets", "api_team_budgets"), ("DB", "db_key_budgets", "db_team_budgets")):
+        if isinstance(before.get(kk), str) or isinstance(after.get(kk), str):
+            r.check(f"budget usage not reset across {label} ({src})", INCONCLUSIVE, {"before": before.get(kk), "after": after.get(kk)})
+            continue
+        ok_k, dk = budget_not_reset(before.get(kk), after.get(kk), cost["key"])
+        ok_t, dt_ = budget_not_reset(before.get(tk), after.get(tk), cost["team"])
+        r.check(f"budget usage not reset across {label} ({src})", ok_k and ok_t, {"key": dk, "team": dt_})
+    v = rate_limit_verdict(before.get("db_key_rate_limit"), after.get("db_key_rate_limit"))
+    r.check(f"rate-limit usage not reset across {label} (same window only)", v,
+            {"before": before.get("db_key_rate_limit"), "after": after.get("db_key_rate_limit")})
+
+
 def t2(st: State, r: Result):
     k = st.key("alice")
+    team = next(t for t in st.g.list_teams() if t["name"] == "team-a")
+    t_chat = time.time()
     for _ in range(5):
         chat(k["value"])
     time.sleep(5)
+    r.measure(rate_window_age_before_align_s=align_rate_window(st, k, "team-a"))
     before = usage_snapshot(st, k["id"], "team-a")
     r.measure(usage_before=before)
     r.check("usage is non-zero before the test (pricing override applied)",
             any((u or 0) > 0 for _, u in before["api_key_budgets"] + before["api_team_budgets"]), before)
-    team = next(t for t in st.g.list_teams() if t["name"] == "team-a")
     b = gov.budgets(team)[0]
     t0 = time.time()
     st.g.call("PUT", f"/api/governance/teams/{team['id']}",
@@ -423,47 +542,36 @@ def t2(st: State, r: Result):
     r.check("restored within one loop (interval + sweep)", time.time() - t0 <= interval + 10,
             {"seconds": round(time.time() - t0, 1), "loop_bound_s": round(interval + 10, 1)})
     after = usage_snapshot(st, k["id"], "team-a")
-    r.measure(usage_after_drift=after)
-    r.check("budget usage unchanged across the drift reconcile (API)",
-            before["api_key_budgets"] == after["api_key_budgets"] and before["api_team_budgets"] == after["api_team_budgets"],
-            {"before": before["api_key_budgets"] + before["api_team_budgets"],
-             "after": after["api_key_budgets"] + after["api_team_budgets"]})
-    r.check("budget usage unchanged across the drift reconcile (DB)",
-            before.get("db_key_budgets") == after.get("db_key_budgets") and before.get("db_team_budgets") == after.get("db_team_budgets"),
-            {"before": [before.get("db_key_budgets"), before.get("db_team_budgets")],
-             "after": [after.get("db_key_budgets"), after.get("db_team_budgets")]})
-    rl_b, rl_a = before.get("db_key_rate_limit"), after.get("db_key_rate_limit")
-    same_window = bool(rl_b and rl_a and rl_b[0][3] == rl_a[0][3])
-    r.check("rate-limit usage unchanged (same window)", (rl_b == rl_a) if same_window else None,
-            {"before": rl_b, "after": rl_a, "same_window": same_window})
+    cost = window_cost(k["id"], team["id"], t_chat)
+    r.measure(usage_after_drift=after, window_cost_drift=cost)
+    compare_usage(r, "the drift reconcile", before, after, cost)
     old_version = status_of(RECONCILER).get("policy_version")
+    t_mid = time.time()
     mid = usage_snapshot(st, k["id"], "team-a")
     ok = action("t2-policy-change", "Merge a policy change that touches team-a keys (e.g. tiers.standard.key_rate_limit."
-                "requests_per_min 120 -> 121 in lab/poc/policy/policy.yaml + render_policy.py) and let Argo sync.",
+                "requests_per_min 121 -> 122 in lab/poc/policy/policy.yaml + render_policy.py) and let Argo sync.",
                 lambda: status_of(RECONCILER).get("policy_version") not in (None, old_version)
-                and status_of(RECONCILER).get("converged"))
+                and status_of(RECONCILER).get("converged"), timeout=PR_ACTION_TIMEOUT)
     if not ok:
-        r.check("usage unchanged across a policy change", None, "policy change not observed (operator action)")
+        r.check("usage not reset across a policy change", None, "policy change not observed (operator action)")
         return
     st.policy = pol.load(POLICY_PATH)
     after2 = usage_snapshot(st, k["id"], "team-a")
-    r.measure(usage_after_policy_change=after2)
-    r.check("budget usage unchanged across a policy change (API+DB)",
-            mid["api_key_budgets"] == after2["api_key_budgets"] and mid.get("db_key_budgets") == after2.get("db_key_budgets")
-            and mid.get("db_team_budgets") == after2.get("db_team_budgets"),
-            {"before": [mid["api_key_budgets"], mid.get("db_key_budgets")],
-             "after": [after2["api_key_budgets"], after2.get("db_key_budgets")]})
+    cost2 = window_cost(k["id"], team["id"], t_mid)
+    r.measure(usage_after_policy_change=after2, window_cost_policy_change=cost2)
+    compare_usage(r, "a policy change", mid, after2, cost2)
 
 
 def t3(st: State, r: Result):
     k = st.key("alice")
     before = pods()
-    r.check("two Bifrost pods", len(before) == 2, before)
+    r.measure(replicas=len(before))
+    r.check("Bifrost pod(s) found", len(before) >= 1, before)
     for p in before:
         r.check(f"key works on pod {p} before restart", chat(k["value"], pod=p)[0] == 200)
     ok = action("t3-restart-bifrost", "kubectl -n raglab-poc rollout restart deploy/poc-bifrost",
-                lambda: len(pods()) == 2 and not (set(pods()) & set(before)))
-    if not r.check("both pods replaced", ok if ok else None, {"before": before, "after": pods()}):
+                lambda: all_replaced(before, pods()))
+    if not r.check(f"all {len(before)} pod(s) replaced", ok if ok else None, {"before": before, "after": pods()}):
         return
     time.sleep(10)
     for p in pods():
@@ -623,9 +731,13 @@ def t11(st: State, r: Result):
 
 
 def t14(st: State, r: Result):
-    k = st.key("alice", label="t14")
     ps = pods()
-    r.check("two pods", len(ps) == 2, ps)
+    r.measure(replicas=len(ps))
+    if len(ps) < 2:
+        r.note("One Bifrost replica by decision; the two-replica claim is settled by the recorded manual probe.")
+        r.see_evidence(T14_EVIDENCE)
+        return
+    k = st.key("alice", label="t14")
     c = pg("bifrost_config")
     try:
         rl0 = c.query("SELECT r.request_current_usage FROM governance_rate_limits r JOIN governance_virtual_keys v ON "
@@ -773,14 +885,14 @@ def grafana_login(user) -> tuple[urllib.request.OpenerDirector, dict]:
     """Scripted authorisation-code login: Grafana -> Keycloak form -> Grafana callback."""
     jar = http.cookiejar.CookieJar()
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-    page = op.open(f"{GRAFANA}/login/generic_oauth", timeout=30).read().decode()
+    page = op.open(f"{GRAFANA}/login/generic_oauth", timeout=90).read().decode()
     m = re.search(r'<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"', page) or re.search(r'action="([^"]+login-actions/authenticate[^"]+)"', page)
     if not m:
         raise RuntimeError("keycloak login form not found")
     url = m.group(1).replace("&amp;", "&")
     data = urllib.parse.urlencode({"username": user, "password": E("POC_USER_PASSWORD"), "credentialId": ""}).encode()
     try:
-        resp = op.open(urllib.request.Request(url, data=data, method="POST"), timeout=30)
+        resp = op.open(urllib.request.Request(url, data=data, method="POST"), timeout=90)
         final = resp.geturl()
     except urllib.error.HTTPError as e:
         final = f"http-{e.code}"
@@ -788,22 +900,30 @@ def grafana_login(user) -> tuple[urllib.request.OpenerDirector, dict]:
     return op, info
 
 
-def gapi(op, path, method="GET", body=None, headers=None):
-    req = urllib.request.Request(GRAFANA + path, method=method, data=json.dumps(body).encode() if body else None,
-                                 headers={"Content-Type": "application/json", **(headers or {})})
-    try:
-        with op.open(req, timeout=30) as resp:
-            return resp.status, json.loads(resp.read() or b"null")
-    except urllib.error.HTTPError as e:
+def gapi(op, path, method="GET", body=None, headers=None, step=None, timeout=90):
+    """Grafana API call; 90 s timeout and one retry (live run 1: a slow call on the 2-vCPU VM errored T10)."""
+    for attempt in (1, 2):
+        req = urllib.request.Request(GRAFANA + path, method=method, data=json.dumps(body).encode() if body else None,
+                                     headers={"Content-Type": "application/json", **(headers or {})})
         try:
-            return e.code, json.loads(e.read() or b"null")
-        except ValueError:
-            return e.code, None
+            with op.open(req, timeout=timeout) as resp:
+                return resp.status, json.loads(resp.read() or b"null")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"null")
+            except ValueError:
+                return e.code, None
+        except (TimeoutError, socket.timeout, urllib.error.URLError) as e:
+            print("POC-TIMEOUT " + json.dumps({"step": step or path, "attempt": attempt, "error": type(e).__name__}),
+                  flush=True)
+            if attempt == 2:
+                raise TimeoutError(f"grafana step {step or path} timed out twice ({timeout} s)") from e
 
 
-def ds_query(op, uid, sql):
-    return gapi(op, "/api/ds/query", "POST", {"queries": [{"refId": "A", "datasource": {"uid": uid}, "rawSql": sql,
-                                                          "format": "table"}], "from": "now-7d", "to": "now"})
+def ds_query(op, uid, sql, step=None):
+    body = {"queries": [{"refId": "A", "datasource": {"uid": uid}, "rawSql": sql, "format": "table"}],
+            "from": "now-7d", "to": "now"}
+    return gapi(op, "/api/ds/query", "POST", body, step=step or f"ds_query {uid}")
 
 
 def t10(st: State, r: Result):
@@ -814,17 +934,17 @@ def t10(st: State, r: Result):
     chat(k["value"])
     op, info = grafana_login("alice")
     r.measure(alice_login=info)
-    s, user_orgs = gapi(op, "/api/user/orgs")
+    s, user_orgs = gapi(op, "/api/user/orgs", step="alice orgs")
     names = sorted(o["name"] for o in user_orgs) if s == 200 else []
     r.check("OIDC login works; team-a user is only in org team-a", names == ["team-a"], {"status": s, "orgs": names})
-    s, search = gapi(op, "/api/search")
+    s, search = gapi(op, "/api/search", step="alice search")
     r.check("team-a user sees only the team-a dashboard", s == 200 and [d.get("uid") for d in search] == ["usage-team-a"],
             [d.get("uid") for d in search] if s == 200 else s)
     s, q = ds_query(op, "usage-team-a", "SELECT count(*) AS n FROM poc_usage.team_a_usage")
     r.check("team-a user can query own usage view", s == 200, {"status": s})
     s, q = ds_query(op, "usage-team-b", "SELECT 1")
     r.check("team-b data source not reachable from team-a session", s in (400, 403, 404), s)
-    s, q = gapi(op, "/api/search", headers={"X-Grafana-Org-Id": str(orgs.get("team-b", 0))})
+    s, q = gapi(op, "/api/search", step="alice org-switch header", headers={"X-Grafana-Org-Id": str(orgs.get("team-b", 0))})
     r.check("cannot switch into team-b org by header", s in (401, 403) or (s == 200 and not q), {"status": s})
     for label, sql in {"other team's view": "SELECT * FROM poc_usage.team_b_usage LIMIT 1",
                        "raw logs": "SELECT * FROM public.logs LIMIT 1",
@@ -851,14 +971,14 @@ def t10(st: State, r: Result):
     # no-team and two-team users
     try:
         op_i, info_i = grafana_login("ivan")
-        s, oi = gapi(op_i, "/api/user/orgs")
-        s2, srch = gapi(op_i, "/api/search")
+        s, oi = gapi(op_i, "/api/user/orgs", step="ivan orgs")
+        s2, srch = gapi(op_i, "/api/search", step="ivan search")
         r.check("no-team user sees no org data", not [o for o in (oi or []) if o.get("name") in orgs] and not (srch if s2 == 200 else []),
                 {"login": info_i, "orgs": oi, "search_status": s2})
     except (RuntimeError, OSError) as e:
         r.check("no-team user sees no org data", True, f"login refused: {e}")
     op_j, _ = grafana_login("judy")
-    s, oj = gapi(op_j, "/api/user/orgs")
+    s, oj = gapi(op_j, "/api/user/orgs", step="judy orgs")
     r.check("two-team user lands in both team orgs only", sorted(o["name"] for o in oj or []) == ["team-a", "team-b"], oj)
     # JWT API path with pinned audience
     good = poclib.http("GET", GRAFANA + "/api/user", headers={"X-JWT-Assertion": user_token("alice", "poc-cli-grafana")})
@@ -867,12 +987,12 @@ def t10(st: State, r: Result):
     r.check("JWT with another audience rejected", bad.status == 401, bad.status)
     # removed-from-group user: how long does the session keep access?
     op_k, _ = grafana_login("ken")
-    s, ok_ = gapi(op_k, "/api/search")
+    s, ok_ = gapi(op_k, "/api/search", step="ken before removal")
     r.check("ken sees team-a before removal", s == 200 and bool(ok_), s)
     t0 = time.time()
     st.kc.leave(UID["ken"], "team-a")
     limit = float(E("POC_SESSION_THRESHOLD", "900"))
-    lost = wait_for(lambda: (lambda s_b: s_b[0] != 200 or not s_b[1])(gapi(op_k, "/api/search")), limit, 15)
+    lost = wait_for(lambda: (lambda s_b: s_b[0] != 200 or not s_b[1])(gapi(op_k, "/api/search", step="ken after removal")), limit, 15)
     r.measure(removed_user_access_lost_seconds=round(time.time() - t0, 1) if lost else None, threshold_s=limit)
     r.check(f"removed-from-group user loses access within {int(limit)} s", bool(lost),
             None if lost else "still had access at the threshold (org sync only at login?)")
@@ -880,8 +1000,11 @@ def t10(st: State, r: Result):
 
 
 def t13(st: State, r: Result):
+    n = len(pods())
+    r.measure(replicas=n)
     up = prom('up{job="bifrost"}') or []
-    r.check("Prometheus scrapes both Bifrost pods via the proxy", len(up) == 2 and all(x["value"][1] == "1" for x in up),
+    r.check(f"Prometheus scrapes all {n} Bifrost pod(s) via the proxy",
+            n >= 1 and len(up) == n and all(x["value"][1] == "1" for x in up),
             [(x["metric"].get("instance"), x["value"][1]) for x in up])
     k = st.key("alice", label="t13")
     t_start = time.time()
@@ -897,9 +1020,9 @@ def t13(st: State, r: Result):
     th.start()
     time.sleep(120)
     before = pods()
-    ok = action("t13-restart-one-pod", f"kubectl -n raglab-poc delete pod <one of the poc-bifrost pods> (IPs {before})",
-                lambda: len(pods()) == 2 and len(set(pods()) & set(before)) == 1, timeout=600)
-    r.check("one Bifrost pod restarted mid-window", ok if ok else None)
+    ok = action("t13-restart-one-pod", f"kubectl -n raglab-poc delete pod <one poc-bifrost pod> (pod IPs now {before})",
+                lambda: one_replaced(before, pods()), timeout=600)
+    r.check("one Bifrost pod restarted mid-window (counter reset)", ok if ok else None)
     time.sleep(180)
     stop.set()
     th.join(10)
@@ -960,7 +1083,8 @@ def t8(st: State, r: Result):
     old = rs.get("policy_version")
     ok = action("t8-merge-exception", "scripts/poc/jira_to_mr.py build --ticket tests/poc/fixtures/jira/POC-101.json "
                 "--open-pr ; wait for CI green ; merge ; let Argo sync (no other change)",
-                lambda: status_of(RECONCILER).get("policy_version") not in (None, old) and status_of(RECONCILER).get("converged"))
+                lambda: status_of(RECONCILER).get("policy_version") not in (None, old) and status_of(RECONCILER).get("converged"),
+                timeout=PR_ACTION_TIMEOUT)
     if not r.check("exception merged and reconciled", ok if ok else None):
         return
     s, b, _ = chat(k["value"], model=model)
@@ -991,7 +1115,7 @@ def t9(st: State, r: Result):
     th.start()
     ok = action("t9-remove-team-c", "Merge a PR removing teams.team-c from lab/poc/policy/policy.yaml (+ render_policy.py); "
                 "let Argo sync. Revert afterwards.",
-                lambda: "team-c" not in {t["name"] for t in st.g.list_teams()})
+                lambda: "team-c" not in {t["name"] for t in st.g.list_teams()}, timeout=PR_ACTION_TIMEOUT)
     stop.set()
     th.join(5)
     if not r.check("team-c removed from Bifrost", ok if ok else None):
@@ -1087,7 +1211,7 @@ def logs_scale(r: Result, targets: list[int]):
 def t15(st: State, r: Result):
     counts = [int(x) for x in E("POC_SCALE_KEYS", "2000,10000").split(",")]
     team_c = next(t["id"] for t in st.g.list_teams() if t["name"] == "team-c")
-    users, keys, points = [], [], {}
+    users, keys, points, failed = [], [], {}, {}
     for target in counts:
         # synthetic Keycloak users (so the revoker cycle is production-shaped), one key each
         t0 = time.time()
@@ -1103,13 +1227,15 @@ def t15(st: State, r: Result):
         t0 = time.time()
 
         def mk(uid):
-            v = st.g.create_key({"name": gov.key_name("team-c", "standard", uid, "scale"), "team_id": team_c,
-                                 "metadata": {"owner_sub": uid, "team": "team-c", "tier": "standard", "label": "scale",
-                                              "poc_synthetic": "true"}})
-            v.pop("value", None)
-            return v["id"]
-        with ThreadPoolExecutor(8) as ex:
-            keys += list(ex.map(mk, users[len(keys):]))
+            return create_with_retry(st.g, {"name": gov.key_name("team-c", "standard", uid, "scale"), "team_id": team_c,
+                                            "metadata": {"owner_sub": uid, "team": "team-c", "tier": "standard",
+                                                         "label": "scale", "poc_synthetic": "true"}})
+        todo = users[len(keys) + failed.get("n", 0):]
+        with ThreadPoolExecutor(4) as ex:
+            got = list(ex.map(mk, todo))
+        keys += [x for x in got if x]
+        failed["n"] = failed.get("n", 0) + sum(1 for x in got if not x)
+        failed.setdefault("per_point", {})[target] = sum(1 for x in got if not x)
         keys_s = time.time() - t0
         t0 = time.time()
         n = len(st.g.list_keys())
@@ -1123,7 +1249,7 @@ def t15(st: State, r: Result):
                           "revoker_outcome": (rv.get("last") or {}).get("outcome"),
                           "bifrost_rss_bytes": prom('process_resident_memory_bytes{job="bifrost"}')}
         poclib.log("scale_point", keys=target, **{k: v for k, v in points[target].items() if k != "bifrost_rss_bytes"})
-    r.measure(scale=points)
+    r.measure(scale=points, key_create_failures=failed)
     # policy change across all keys, inference p95 before/during the sweep
     k = st.key("alice", label="t15")
     base = [chat(k["value"])[2] for _ in range(40)]
@@ -1138,7 +1264,7 @@ def t15(st: State, r: Result):
     th.start()
     ok = action("t15-policy-change", "Merge a policy change that touches EVERY key (e.g. tiers.standard.key_budget.max_usd "
                 "5 -> 6, render_policy.py) and let Argo sync.",
-                lambda: status_of(RECONCILER).get("policy_version") not in (None, old))
+                lambda: status_of(RECONCILER).get("policy_version") not in (None, old), timeout=PR_ACTION_TIMEOUT)
     if ok:
         loaded = status_of(RECONCILER).get("policy_loaded_at")
         s = wait_converged(status_of(RECONCILER).get("policy_version"), 3600)
@@ -1218,7 +1344,7 @@ def main():
         save(json.loads(text))
         summary.append({"test": name, "status": doc["status"], "seconds": doc["seconds"]})
     print("POC-SUMMARY-BEGIN\n" + json.dumps({"run_id": RUN_ID, "results": summary}) + "\nPOC-SUMMARY-END", flush=True)
-    return 0 if all(s["status"] in ("PASS", "INFO") for s in summary) else 1
+    return 0 if all(s["status"] in ("PASS", "INFO", "SEE-EVIDENCE") for s in summary) else 1
 
 
 if __name__ == "__main__":

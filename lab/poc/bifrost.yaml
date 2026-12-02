@@ -1,4 +1,4 @@
-# Bifrost-poc: two replicas on shared Postgres stores (config: bifrost_config, logs: bifrost_logs, content ON).
+# Bifrost-poc: ONE replica (live run 1: OSS replicas do not share governance state, T14) on Postgres stores (config: bifrost_config, logs: bifrost_logs, content ON).
 # config.json declares providers + auth + pricing only; it has NO governance.virtual_keys, so user keys live
 # only in the config store via the API and survive restarts (source_of_truth: split).
 apiVersion: apps/v1
@@ -28,7 +28,7 @@ spec:
           ports: [{name: http, containerPort: 8080}]
           readinessProbe: {httpGet: {path: /health, port: http}, initialDelaySeconds: 10, periodSeconds: 10}
           livenessProbe: {httpGet: {path: /health, port: http}, initialDelaySeconds: 60, periodSeconds: 20, failureThreshold: 6}
-          resources: {requests: {cpu: 100m, memory: 192Mi}, limits: {memory: 448Mi, ephemeral-storage: 256Mi}}
+          resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {memory: 896Mi, ephemeral-storage: 256Mi}}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           volumeMounts:
             - {name: data, mountPath: /app/data}
