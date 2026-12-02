@@ -11,7 +11,8 @@ import reconciler as rc
 from fakes import FAKE_PREFIX, ISSUER, FakeBifrost, RsaKey, claims, proxied
 
 ROOT = Path(__file__).resolve().parents[2]
-POLICY = ROOT / "lab/poc/policy/policy.json"
+from conftest import BASE_POLICY_JSON
+POLICY = BASE_POLICY_JSON
 KEY = RsaKey()
 
 

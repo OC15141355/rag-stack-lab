@@ -8,7 +8,8 @@ import pytest
 import policy as pol
 
 ROOT = Path(__file__).resolve().parents[2]
-P = json.loads((ROOT / "lab/poc/policy/policy.json").read_text())
+from conftest import BASE_POLICY_JSON
+P = json.loads(BASE_POLICY_JSON.read_text())
 
 
 def test_repo_policy_is_valid():
