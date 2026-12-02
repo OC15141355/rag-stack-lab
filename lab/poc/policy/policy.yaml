@@ -19,7 +19,7 @@ tiers:
     models:
       mock-upstream: [mock/small]
       nvidia-hosted: [chat/nemotron]
-    key_budget: {max_usd: 5, reset: 1M}
+    key_budget: {max_usd: 6, reset: 1M}
     key_rate_limit: {requests_per_min: 123, tokens_per_min: 200000}
   power:
     models:
