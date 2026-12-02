@@ -10,7 +10,8 @@ import revoker as rv
 from fakes import FakeBifrost, FakeKeycloakHttp, proxied
 
 ROOT = Path(__file__).resolve().parents[2]
-POLICY = str(ROOT / "lab/poc/policy/policy.json")
+from conftest import BASE_POLICY_JSON
+POLICY = str(BASE_POLICY_JSON)
 
 
 @pytest.fixture
