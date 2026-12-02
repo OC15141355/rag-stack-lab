@@ -7,7 +7,7 @@ kind: ResourceQuota
 metadata: {name: raglab-poc, namespace: raglab-poc}
 spec:
   hard:
-    limits.memory: 3840Mi
+    limits.memory: 4608Mi
     # ephemeral storage (node disk): container limits sum to ~4.4 GiB; check `df -h /` on the VM before T15
     limits.ephemeral-storage: 4608Mi
     requests.memory: 2Gi
