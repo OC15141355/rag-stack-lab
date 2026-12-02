@@ -28,12 +28,22 @@ def git(repo, *args):
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)
 
 
+def _strip_exceptions(r):
+    pol = r / "lab/poc/policy/policy.yaml"
+    doc = yaml.safe_load(pol.read_text())
+    for team in (doc.get("teams") or {}).values():
+        team["exceptions"] = []   # the schema requires the list
+    pol.write_text(yaml.safe_dump(doc, sort_keys=False))
+    subprocess.run([sys.executable, str(r / "scripts/poc/render_policy.py")], cwd=r, check=True, capture_output=True)
+
+
 @pytest.fixture
 def repo(tmp_path):
     r = tmp_path / "repo"
     for f in FILES:
         (r / f).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / f, r / f)
+    _strip_exceptions(r)   # the base must hold no exception, whatever is on main today (live T8 added POC-101)
     git(r, "init", "-q", "-b", "main")
     git(r, "-c", "user.email=t@t", "-c", "user.name=t", "add", "-A")
     git(r, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
