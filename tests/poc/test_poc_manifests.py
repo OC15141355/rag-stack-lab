@@ -75,7 +75,8 @@ def test_memory_fits_the_quota(docs, jobs):
             n = d["spec"].get("replicas", 1) if d["kind"] == "Deployment" else 1
             total += n * sum(mem(c["resources"]["limits"]["memory"]) for c in d["spec"]["template"]["spec"]["containers"])
     assert total <= mem(q["limits.memory"]), total
-    assert total <= 3400, f"{total} MiB: keep the namespace near the 3 GiB target"
+    # Raised from 3400 after live run 2: the revoker OOMed at 96Mi holding 10k users + 5.8k keys (node at 67% memory).
+    assert total <= 3840, f"{total} MiB: keep the namespace within the 3.75 GiB quota"
 
 
 def test_bifrost_shape(docs):
