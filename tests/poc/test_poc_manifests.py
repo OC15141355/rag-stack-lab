@@ -76,14 +76,14 @@ def test_memory_fits_the_quota(docs, jobs):
             total += n * sum(mem(c["resources"]["limits"]["memory"]) for c in d["spec"]["template"]["spec"]["containers"])
     assert total <= mem(q["limits.memory"]), total
     # Raised from 3400 after live run 2: the revoker OOMed at 96Mi holding 10k users + 5.8k keys (node at 67% memory).
-    assert total <= 3840, f"{total} MiB: keep the namespace within the 3.75 GiB quota"
+    assert total <= 4608, f"{total} MiB: keep the namespace within the 4.5 GiB quota (temporary, Bifrost memory measurement)"
 
 
 def test_bifrost_shape(docs):
     (dep,) = by(docs, "Deployment", "poc-bifrost")
     assert dep["spec"]["replicas"] == 1  # T14 live: OSS replicas do not share governance state (findings doc)
     res = dep["spec"]["template"]["spec"]["containers"][0]["resources"]
-    assert res["limits"]["memory"] == "896Mi" and res["requests"]["memory"] == "384Mi"   # live run 1: OOMKilled at 448Mi
+    assert res["limits"]["memory"] == "1536Mi" and res["requests"]["memory"] == "384Mi"   # live run 1: OOMKilled at 448Mi
     c = dep["spec"]["template"]["spec"]["containers"][0]
     assert "args" not in c and "command" not in c
     env = {e["name"] for e in c["env"]}
