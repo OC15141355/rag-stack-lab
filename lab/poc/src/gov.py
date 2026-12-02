@@ -66,15 +66,21 @@ class Gov:
 
     # -- virtual keys
     def list_keys(self, **filters) -> list[dict]:
-        out, offset = [], 0
+        # Never infer the end from a "short" page: Bifrost caps pages at 100 whatever limit is asked, and stopping
+        # on len(items) < limit read 100 of 5,791 keys while every caller reported ok (found live, 2026-12-02).
+        out, offset, total = [], 0, None
         while True:
             doc = self.call("GET", "/api/governance/virtual-keys", {**filters, "limit": self.page, "offset": offset})
             items = _items(doc, "virtual_keys", "data")
+            if isinstance(doc, dict) and isinstance(doc.get("total_count"), int):
+                total = doc["total_count"]
             out.extend(items)
-            total = doc.get("total_count") if isinstance(doc, dict) else None
             offset += len(items)
-            if not items or len(items) < self.page or (isinstance(total, int) and offset >= total):
-                return out
+            if not items or (total is not None and offset >= total):
+                break
+        if total is not None and len(out) < total:
+            raise GovError(0, f"partial key list: read {len(out)} of {total}")   # callers act on this list: fail safe
+        return out
 
     def keys_by_owner(self, sub: str) -> list[dict]:
         keys = self.list_keys(metadata_owner_sub=sub)
