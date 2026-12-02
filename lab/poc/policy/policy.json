@@ -116,7 +116,7 @@
     },
     "standard": {
       "key_budget": {
-        "max_usd": 5,
+        "max_usd": 6,
         "reset": "1M"
       },
       "key_rate_limit": {
