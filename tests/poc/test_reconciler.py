@@ -9,7 +9,8 @@ from fakes import FakeBifrost, proxied
 
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
-POLICY = json.loads((ROOT / "lab/poc/policy/policy.json").read_text())
+from conftest import BASE_POLICY_JSON
+POLICY = json.loads(BASE_POLICY_JSON.read_text())
 STD = POLICY["tiers"]["standard"]  # fixtures derive from the policy, so a policy change never breaks them
 
 

@@ -12,7 +12,8 @@ import render_policy as rp  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 FIX = ROOT / "tests/poc/fixtures/jira"
-POLICY_YAML = ROOT / "lab/poc/policy/policy.yaml"
+from conftest import BASE_POLICY_YAML
+POLICY_YAML = BASE_POLICY_YAML
 
 
 @pytest.fixture
