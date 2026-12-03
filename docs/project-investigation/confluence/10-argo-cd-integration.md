@@ -21,7 +21,7 @@ presses sync, inside a change window, layer by layer (PROD's windows are narrowe
 |---|---|
 | NIM Operator CRDs (`00-crds`) | Node preparation, OS, GPU drivers on hosts (Ansible `bootstrap/`) |
 | Platform: GPU Operator, NIM Operator (rendered from vendored charts), namespaces, default-deny, quotas, Pod Security (`10-platform`) | Installing Argo CD itself, its projects, health checks and the decrypt plugin (hand-applied, see §4) |
-| Secrets, decrypted from SOPS per environment (`secrets/<env>`) | Copying model weights into the cluster (a tracked transfer step) |
+| Secret **references** (`ExternalSecret`, `externalsecrets/<env>`); values come from Vault (§6) | Copying model weights into the cluster (a tracked transfer step) |
 | Weights volumes (`20-weights`) and the verify Jobs (`20-weights/verify`) | Keycloak, Harbor, GitLab, monitoring backends (`kind: external` in the catalogue) |
 | Models: NIMCache, NIMService, NetworkPolicy per model (`30-services`) | Anything an incident changed by hand (break-glass, §7) until it is reconciled |
 | Gateway: Bifrost Deployment, generated config and model list, smoke Job (`40-gateway`) | |
@@ -43,7 +43,7 @@ One Argo CD per cluster (air gap, blast radius). Each has one hand-applied root:
 <env>-root            project: bootstrap    source: argocd/<env>/apps      (creates the children below)
 ├── <env>-crds        project: platform     path: clusters/<env>/00-crds
 ├── <env>-platform    project: platform     path: clusters/<env>/10-platform
-├── <env>-secrets     project: services     path: secrets/<env>        (SOPS decrypt plugin)
+├── <env>-secrets     project: services     path: externalsecrets/<env>  (references only; values from Vault)
 ├── <env>-services    project: services     path: clusters/<env>/30-services
 └── <env>-gateway     project: services     path: clusters/<env>/40-gateway   (PostSync smoke)
 
@@ -86,7 +86,7 @@ behaviour but has not been run on our PROD-shaped setup.)
 
 ## 4. What is hand-applied (and why a merge cannot change it)
 
-The root apps, the **AppProjects**, the health checks (`argocd-cm`) and the SOPS decrypt plugin are applied by hand or
+The root apps, the **AppProjects**, the health checks (`argocd-cm`) and the Vault `ClusterSecretStore` are applied by hand or
 by `bootstrap/`, **not** by Argo from git. Reason (Phase A): if Argo managed its own projects from `main`, anyone who
 can merge could widen what Argo is allowed to do. Keeping them hand-applied means a merge can change *what* is
 deployed, but never *what Argo may deploy*.
@@ -114,15 +114,30 @@ Two lab findings that make or break this:
 - Argo's apply of a NIMCache is protected: `Prune=false,Delete=false`, so removing it from git never deletes the
   weights volume by accident. Namespaces and CRDs carry the same protection.
 
-## 6. Secrets through Argo
+## 6. Secrets: HashiCorp Vault through the External Secrets Operator
 
-Argo's repo-server runs a small decrypt plugin (a Config Management Plugin). It holds **that cluster's** age key only
-and decrypts `secrets/<env>/*.sops.yaml` for the `<env>-secrets` app only; a guard refuses any other app. Lab gotchas:
-- With "apps in any namespace" enabled, Argo passes the app name to the plugin as `<namespace>_<name>`, so the guard
-  must match that form (Phase A).
-- A Secret change does not restart pods that read it through `envFrom`; the generator stamps a hash of the Secret on
-  the pod so a change rolls it (Phase A).
-- Apply Secrets server-side: client-side apply writes the whole object, including values, into an annotation.
+The Project uses **HashiCorp Vault**. Secret values never enter git or Argo CD:
+- Git holds **`ExternalSecret` objects**: references such as "Bifrost's NVIDIA key is at `kv/<env>/bifrost/nvidia`",
+  never values. Argo syncs them like any other manifest (`<env>-secrets` app, `externalsecrets/<env>`).
+- The **External Secrets Operator** (a platform component, layer B) reads those references, fetches the values from
+  Vault and writes ordinary Kubernetes Secrets into the target namespaces, refreshing on an interval.
+- Each cluster authenticates to Vault with **Kubernetes auth**, bound to a Vault role and policy that can read **only
+  that environment's paths** (DEV cannot read PROD secrets). The `ClusterSecretStore` defining this is hand-applied
+  with the projects, so a merge cannot point an environment at another environment's secrets.
+- Vault's audit log records every read: who (which cluster role) read which secret, when. That is the chain of custody
+  for credentials, which SOPS in git could not give.
+
+Points to plan for:
+- **Rotation does not restart pods** that read a Secret through `envFrom` (found in the lab): add a reloader, or stamp
+  a hash of the Secret on the pod template so a change rolls it.
+- **Vault becomes a dependency:** if Vault is unreachable, the operator keeps the last synced Secret (running workloads
+  are unaffected) but new or rotated secrets wait. Monitor the operator's sync status.
+- **Network:** each cluster must reach Vault (restricted network: an allowed path per environment).
+- **Bootstrap:** the External Secrets Operator and the Vault auth role are set up by `bootstrap/` before Argo syncs
+  anything that needs a secret.
+
+*(The lab used SOPS + age with a decrypt plugin instead, because it has no Vault. Its findings that still apply: the
+`envFrom` rotation gap, and applying Secrets server-side so values never land in annotations.)*
 
 ## 7. How each lifecycle action flows through Argo
 

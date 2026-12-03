@@ -187,6 +187,10 @@ a public page (ask NVIDIA).
 - Bifrost secrets by `existingSecret`/env references; the generator stamps a hash of each referenced Secret on the pod
   template, because Secret changes via `envFrom` do not restart pods (Phase A).
 - A vault later replaces SOPS via External Secrets without changing the layout.
+- **Update 2026-12-03: the Project uses HashiCorp Vault.** For the Project, `secrets/<env>` becomes
+  `externalsecrets/<env>` (ExternalSecret references only), the External Secrets Operator is a platform component, and
+  each cluster authenticates to Vault with Kubernetes auth bound to its environment's paths (ticket page 10, §6). The
+  template keeps SOPS because that is what was proven in the lab.
 
 ## 9. Break-glass (P2's one exception)
 

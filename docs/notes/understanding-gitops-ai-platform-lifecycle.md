@@ -89,7 +89,8 @@ Read bottom-up; each layer needs the one below.
    exactly what changes in PROD**, and CI can check that what's committed is what the catalogue produces.
 7. **Argo CD** (one per cluster). Applies `clusters/<env>/` and keeps the cluster matching it. Before Argo exists, a
    protected CI job does the applying from the same folders. The structure doesn't change when Argo arrives.
-8. **SOPS + age.** Secrets are encrypted in git, one key per environment; only that environment can decrypt.
+8. **HashiCorp Vault + External Secrets.** Secret values live in Vault; git holds only references; each cluster can
+   read only its own environment's secrets, and Vault logs every read. (The lab used SOPS + age because it has no Vault.)
 9. **Smoke tests.** After each deploy, real requests through the gateway: chat, streaming, tool calls, "unauthenticated
    is rejected", "rate limit triggers", and a real completion. These are the promotion gate.
 

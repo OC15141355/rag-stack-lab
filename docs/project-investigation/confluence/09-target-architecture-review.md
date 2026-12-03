@@ -28,7 +28,7 @@ the first two would cause real failures.
 | 2 | Digests in the catalogue **and** in overlays | Two sources of truth: they drift | The catalogue holds per-environment values (digest, profile, GPUs, weights revision); per-env manifests are generated. Overlays only for things that never vary per model, or generated too. |
 | 3 | Operators outside Argo (Ansible) | The platform lifecycle (what the NeMo sunset hit) sits outside GitOps: no drift detection, no DEV → QA → PROD path; NIM Operator CRD upgrades need an explicit step (the Helm hook needs the operator image) | Acceptable as a first step if operator versions are pinned in the same repo (`catalogue/platform.yaml`) and promoted by MR the same way. State who renders and applies `operators/`. |
 | 4 | "NIM Operator v3.1.4+" | `+` is unpinned, contradicting the rest | Pin exactly. |
-| 5 | Missing pieces | — | Secrets (Argo syncs Bifrost Secrets → SOPS or a vault, never plaintext); NetworkPolicies; weights (pre-staged, versioned, checksum-verified volumes); NVIDIA support dates in the catalogue; one Argo CD per cluster; catalogue fields for profile ID, GPUs, weights revision, tool parser. |
+| 5 | Missing pieces | — | Secrets (Argo syncs Bifrost Secrets → HashiCorp Vault via the External Secrets Operator, never plaintext); NetworkPolicies; weights (pre-staged, versioned, checksum-verified volumes); NVIDIA support dates in the catalogue; one Argo CD per cluster; catalogue fields for profile ID, GPUs, weights revision, tool parser. |
 
 Minor: "on merge, Argo CD **deletes** the change" should read **detects**.
 
@@ -60,7 +60,8 @@ Minor: "on merge, Argo CD **deletes** the change" should read **detects**.
 >   environment, with NVIDIA support dates.
 > - `clusters/{dev,qa,prod}/`: generated from the catalogue, never hand-edited: NIMCache/NIMService, NetworkPolicies,
 >   Bifrost config.
-> - `secrets/{env}/`: SOPS-encrypted, one key per environment.
+> - `externalsecrets/{env}/`: references to HashiCorp Vault paths (External Secrets Operator); one Vault role per
+>   environment, so each cluster can read only its own secrets; values never in git.
 >
 > **CI (GitLab):** on every MR, validate the catalogue, render all environments and check the committed output matches,
 > run policy checks, and require a recorded smoke pass in the previous environment for anything promoted. After
