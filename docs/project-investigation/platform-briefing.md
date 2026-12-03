@@ -69,7 +69,7 @@ NeMo layer: about 60-95+, with redo risk (investigation page 07).
 | GitOps | **Argo CD** | applies git to clusters and keeps them matching | planned, not deployed; v3.6.2 in the lab |
 | CI and repos | **GitLab** (+ CI) | merge requests, gates, protected jobs | tier to confirm (Community Edition cannot enforce approvals) |
 | Provisioning | **Ansible** | today: installs and deploys; target: cluster bootstrap only | — |
-| Secrets | **SOPS + age** (target) | encrypted secrets in git, one key per environment | today: mixed (Ansible, manual); see page 01 |
+| Secrets | **HashiCorp Vault** + External Secrets Operator (target) | values stay in Vault; git holds only references; each cluster reads only its environment's paths; Vault audits every read | today: mixed (Ansible, manual); see page 01 |
 | Registry | **Harbor** | mirrored images and charts for the restricted network | — |
 | Scheduling / data | Volcano; OpenSearch (in the install sequence); Neo4j, NV-Ingest (wider RAG stack, per the brief) | GPU batch scheduling; vector search; graph; document ingestion | not this change |
 | Applications | Chat portal + inference service; Clio-style insights (per the brief) | user-facing app; usage insight reports | consumers of the gateway |
@@ -107,7 +107,7 @@ spread over branches, Ansible variables and memory; deploys are human sequences 
 **Repository rules:** one `main`; a folder per environment; `catalogue/services.yaml` and `catalogue/platform.yaml`
 list, **per environment**, image digest, profile ID, GPUs, weights revision, limits, tool parser, owner and NVIDIA
 support date; the final manifests for each environment are **generated and committed**, so a merge request shows the
-exact PROD change; secrets SOPS-encrypted per environment.
+exact PROD change; secrets stay in HashiCorp Vault, referenced from git (External Secrets), one Vault role per environment.
 
 **Promotion:** a merge request copies a model's (or component's) block from the previous environment. CI refuses it
 unless that exact *(image, profile, weights)* has a recorded smoke pass in the previous environment. Smoke runs
@@ -334,7 +334,7 @@ storage; the running model. **Profile:** a NIM's precompiled variant for a GPU t
 supported release lines (9 months / 3 years / 1 year). **GitOps:** git holds the desired state; a controller applies
 it. **Argo CD:** that controller. **Virtual key:** a Bifrost credential carrying limits and allowed models.
 **Catalogue:** our list of what runs where per environment. **Evidence:** the recorded smoke pass that a promotion
-needs. **SOPS + age:** encrypted secrets in git. Full glossary: page C.
+needs. **Vault + External Secrets:** secrets live in Vault; git holds references; an operator syncs them into each cluster. Full glossary: page C.
 
 ## 12. Where to read more
 
