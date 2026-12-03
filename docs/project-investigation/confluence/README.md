@@ -1,5 +1,7 @@
 # Confluence pages: final set
 
+> **Syncing a copy?** See [what changed, and when](../CHANGES.md): corrections are marked.
+
 One file = one Confluence page. "Project" is a placeholder name. These files are the source of truth; edit them
 and re-paste.
 
