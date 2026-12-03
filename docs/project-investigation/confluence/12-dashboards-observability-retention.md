@@ -36,8 +36,8 @@ restarts or the model changes. Storing history is Prometheus's job:
 1. Turn on the NIMService's built-in scraping (`spec.metrics.enabled` + `spec.metrics.serviceMonitor`), so every model
    is scraped automatically, including after a model change (needs the Prometheus Operator CRDs).
 2. Keep **model name and version as labels**, so history survives a model swap and before/after is comparable.
-3. Set retention to the operational need (weeks); for months or a year, remote-write to a long-term store (Thanos,
-   Mimir or VictoriaMetrics).
+3. Set retention to the operational need (weeks); for months or a year, a long-term store: see the separate
+   proposal `docs/project-investigation/prometheus-retention/` (Thanos, sidecar or receive by topology; tiered retention).
 4. Prometheus's `rate()` / `increase()` handle counter resets for trends; exact counts still come from the logs (§1).
 
 ### Cardinality warning (Bifrost)
