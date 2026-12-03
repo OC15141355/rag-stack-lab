@@ -348,6 +348,7 @@ needs. **SOPS + age:** encrypted secrets in git. Full glossary: page C.
 | Bifrost operating model evaluation (A / B / C-OSS / C-Ent) | `docs/project-investigation/confluence/11-bifrost-operating-model-evaluation.md` |
 | Dashboards, observability, prompt retention | `docs/project-investigation/confluence/12-dashboards-observability-retention.md` |
 | Gateway governance proof of concept (results) | `docs/raglab-phase-c-findings.md` |
+| Prometheus history and retention (separate ticket: causes, tiers, storage, backup, plan) | `docs/project-investigation/prometheus-retention/00-summary.md` |
 | Lab evidence | `docs/raglab-phase-a-findings.md`, `docs/raglab-phase-b-findings.md` |
 | Bifrost evidence | `docs/research/2026-11-29-bifrost-live-tests.md`, `docs/research/2026-11-29-bifrost-gateway-research.md` |
 | NVIDIA lifecycle research | `docs/research/2026-11-26-lifecycle-gitops-research.md` |
