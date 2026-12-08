@@ -17,6 +17,7 @@ Newest first. **Corrections** (an earlier figure or claim was wrong) are marked 
 
 | Date | Page(s) | What |
 |---|---|---|
+| 2026-12-08 | `prometheus-retention/` 00, 01, 02, 03, 05, return sheet; estimator | architecture **by size** (native retention when a year fits on one volume; Thanos otherwise); override mechanisms B7 (remote-write ingest, e.g. OTel) and B8 (double scrape across jobs); per-user labels as privacy and growth risk; projecting production from a non-production measurement (`--user-series/--users-measured/--users-target`); a smaller plan for the native path |
 | 2026-12-03 | `prometheus-retention/` (separate ticket) | Prometheus history and retention proposal, return sheet, storage estimator |
 | 2026-12-03 | 11 Bifrost operating model evaluation; 12 Dashboards, observability, retention; briefing §5.6 | gateway for ~10,000 users: policy-as-code on Bifrost Enterprise (open source cannot run highly available, proven live); ops vs usage metrics; prompt retention |
 | 2026-12-03 | 12 | long-term metrics now points to the Prometheus proposal (Thanos, sidecar or receive by topology) |

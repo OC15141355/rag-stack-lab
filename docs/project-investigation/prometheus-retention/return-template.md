@@ -31,6 +31,10 @@ Queries are explained on [page 1](01-current-state.md). One row per Prometheus i
 | 20c | Is NIM (or any exporter) **not** scraped? | `/api/v1/targets` vs expected exporters | |
 | 20d | Does Grafana read Prometheus through a Service in front of 2+ replicas? | Grafana data source URL | |
 | 20e | Is there an exact per-request usage source (gateway request log or similar)? | | |
+| 20f | Remote-write ingest: receiver on? rejected pushes? who pushes (collector, temporality, replicas) | `prometheus_http_requests_total{handler="/api/v1/write",code!~"2.."}`, `prometheus_tsdb_out_of_order_samples_total`, collector config | |
+| 20g | Same pods scraped by two jobs? | `sum by (job) (<usage counter>)`; targets with `up == 0` | |
+| 20h | Per-user labels: series carrying them; distinct users | `count({user_name!=""})`, `count(count by (user_name) ({user_name!=""}))` | |
+| 20i | Volume reclaim policy | `kubectl get pv <volume> -o jsonpath='{.spec.persistentVolumeReclaimPolicy}'` (Delete = history goes with the claim) | |
 | 21 | Which dashboards/reports need 12-month history (names) | | |
 
 Then: `python3 scripts/prom_retention_estimate.py --series <8> --samples-per-second <9> --bytes-per-sample <10> [--object-copies 2] [--growth-per-month <g>]`

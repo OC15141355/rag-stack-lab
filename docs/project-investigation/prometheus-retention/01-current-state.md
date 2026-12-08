@@ -64,6 +64,8 @@ direction network flows are allowed between them (this decides sidecar vs receiv
 | B4 | A recording rule writing an existing metric name | the recorded series masks the scraped one | `/api/v1/rules` names that are also scraped |
 | B5 | Pushgateway: a PUT replaces the whole group; the same grouping key for different jobs | last push wins | grouping keys |
 | B6 | **Approximations used as totals:** `increase()`/`rate()` are reset-aware but extrapolate at the window edges; over short windows across a restart the error can be large | totals off around restarts | compare a Prometheus total with an exact source |
+| B7 | **Metrics pushed in through the remote-write receiver** (e.g. an OpenTelemetry collector exporting into Prometheus). Delta-temporality counters, several collector replicas writing the same series, or collector restarts make counters jump or restart. **The scrape duplicate/out-of-order counters do not cover pushed data** | usage counters with OTel-style names misbehave while scrape checks are clean | receiver enabled (`--web.enable-remote-write-receiver`); `prometheus_http_requests_total{handler="/api/v1/write",code!~"2.."}`; `prometheus_tsdb_out_of_order_samples_total`; collector exporter temporality and replica count |
+| B8 | **The same pods scraped by two jobs** (e.g. a Service and a headless Service). Dashboards summing across jobs double-count; when one job's targets go stale (`up == 0`), totals drop | totals halve or double around config changes | `sum by (job) (<usage counter>)` over the retention window; stale targets in `/api/v1/targets` |
 | A2/A4 | Retention roll-off and replica alternation (1.2) also look like "overridden" history | | as above |
 
 **Reproduced in the lab (B6, B2):**
@@ -73,6 +75,15 @@ direction network flows are allowed between them (this decides sidecar vs receiv
   the error is much smaller. The point is not the size of the error but that Prometheus totals are approximate.
 - B2: dropping per-key labels at scrape time makes identical series collide and corrupts counters (Phase C design
   review; avoided in the lab design).
+
+**Per-user labels.** Labels such as `user_name` or `user_email` on metrics are (a) personal data kept for the whole
+retention period, and (b) the dominant growth driver: every user multiplies every metric carrying them (histogram
+`_bucket` series especially). Measure `count({user_name!=""})` and the distinct users
+(`count(count by (user_name) ({user_name!=""}))`). Per-user usage belongs in an exact per-request store, not in
+Prometheus labels; dropping or aggregating these labels is usually the single biggest sizing decision.
+
+**Measured in non-production?** Configuration findings (retention, storage, receivers, relabelling) usually carry over
+but must be confirmed; **volumes do not**. Use the projection in page 2.2 and label every figure as projected.
 
 **Usage statistics in particular.** Prometheus is not a ledger. If an **exact per-request record** exists (a gateway
 request log or similar), usage and cost reports should come from it, with Prometheus for rates, health and trends.

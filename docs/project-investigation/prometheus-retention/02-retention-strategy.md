@@ -35,8 +35,15 @@ hourly points, not millions of raw samples) and they **bound** the raw footprint
 | Tiered 90 / 180 / 365 (planning model) | 1.8 TB |
 | Tiered 90 / 180 / 365 (documented-typical model) | 2.7 TB |
 
-**Recommendation:** the tiered plan, because 12-month dashboards over raw data are slow and expensive to query; but
-present it as a query-performance decision, and keep the raw-365 option open if the pilot shows similar cost.
+**Which architecture depends on size** (the estimator gives the raw-for-a-year figure instantly):
+
+| A year of raw data (on-disk) | Clusters / HA | Recommendation |
+|---|---|---|
+| fits comfortably on one volume (roughly < 200-300 GB, with growth) | one cluster, one Prometheus | **Native Prometheus retention**: `retention.time=365d` (or more) + `retentionSize` at ~80% of the volume, volume snapshots for backup, and **recording rules** that pre-aggregate the series 12-month dashboards need (a year of raw samples per query is too slow for dashboards) |
+| hundreds of GB to TB, or growing fast | or several clusters, or an HA pair | **Thanos** with the tiers below (or VictoriaMetrics), object storage, backups as page 4 |
+
+Native retention is the right answer far more often than it sounds: thousands of series at a 10-15 s scrape are tens of
+GB a year. The tiers below are for estates where that is not true.
 
 ## 2.2 Storage impact
 
@@ -64,6 +71,14 @@ Downsampled tiers use three models, because Thanos publishes no size ratios:
 | 100,000 | 0.86 GB | 303 → 359 → 549 GB | 536 GB | 0.70 → 0.96 TB | 315 GB | 16 GB |
 | 500,000 | 4.3 GB | 1.5 → 1.8 → 2.7 TB | 2.7 TB | 3.5 → 4.8 TB | 1.6 TB | 82 GB |
 | 2,000,000 | 17.3 GB | 6.1 → 7.2 → 11.0 TB | 10.7 TB | 13.9 → 19.3 TB | 6.3 TB | 327 GB |
+
+**Projecting an environment you cannot measure** (e.g. production from QA): series with per-user labels scale with
+users, the rest with infrastructure. Measure in the reachable environment the total series, samples/s, bytes/sample and
+`count({user_name!=""})`, then:
+`python3 scripts/prom_retention_estimate.py --series <N> --samples-per-second <S> --bytes-per-sample <B>
+--user-series <U> --users-measured <u> --users-target <prod users> [--other-scale <pods/models ratio>]`.
+Example (hypothetical): 15,000 series of which 3,000 carry user labels at 80 users, projected to 8,000 users → ~312,000
+series: per-user labels dominate. Treat the result as a planning range, and re-measure when production is reachable.
 
 Run with the Project's numbers: `python3 scripts/prom_retention_estimate.py --series <N> --samples-per-second <S>
 --bytes-per-sample <on-disk B> [--object-copies 2] [--growth-per-month 0.05]`. The ×1.3 headroom is a judgement call.

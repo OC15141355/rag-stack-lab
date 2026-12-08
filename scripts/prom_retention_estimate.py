@@ -87,6 +87,25 @@ def estimate(series: float, samples_per_second: float, bytes_per_sample: float, 
     return out
 
 
+def project(series: float, samples_per_second: float, user_series: float, users_measured: float,
+            users_target: float, other_scale: float = 1.0) -> dict:
+    """Project a target environment from a measured one when the target cannot be measured.
+
+    Series carrying per-user labels (e.g. user_name, user_email) scale with the number of users; the rest scales with
+    infrastructure (pods, models, replicas): other_scale. Samples/s scales with series (same scrape intervals).
+    This is a planning estimate, not a measurement: per-user series depend on how many users are active per scrape
+    window and which endpoints they use."""
+    if not 0 <= user_series <= series:
+        raise ValueError("user-labelled series must be between 0 and the total series")
+    if min(users_measured, users_target, other_scale) <= 0:
+        raise ValueError("users and scale must be positive")
+    user_factor = users_target / users_measured
+    projected = (series - user_series) * other_scale + user_series * user_factor
+    return {"series": projected, "samples_per_second": samples_per_second * projected / series,
+            "user_series_share_measured": user_series / series, "user_factor": user_factor,
+            "user_series_projected": user_series * user_factor}
+
+
 def human(n: float) -> str:
     for unit in ("B", "KB", "MB", "GB", "TB", "PB"):
         if abs(n) < 1000:
@@ -134,7 +153,22 @@ def main(argv=None) -> int:
     ap.add_argument("--aggregate-bytes-factor", type=float, default=2.0)
     ap.add_argument("--index-share", type=float, default=0.15)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--user-series", type=float, help="projection: series that carry per-user labels (measured)")
+    ap.add_argument("--users-measured", type=float, help="projection: distinct users in the measured environment")
+    ap.add_argument("--users-target", type=float, help="projection: users expected in the target environment")
+    ap.add_argument("--other-scale", type=float, default=1.0, help="projection: infrastructure scale for other series")
     a = ap.parse_args(argv)
+    proj = None
+    if a.user_series is not None or a.users_target is not None:
+        if None in (a.user_series, a.users_measured, a.users_target):
+            print("error: projection needs --user-series, --users-measured and --users-target", file=sys.stderr)
+            return 2
+        try:
+            proj = project(a.series, a.samples_per_second, a.user_series, a.users_measured, a.users_target, a.other_scale)
+        except ValueError as ex:
+            print(f"error: {ex}", file=sys.stderr)
+            return 2
+        a.series, a.samples_per_second = proj["series"], proj["samples_per_second"]
     try:
         e = estimate(a.series, a.samples_per_second, a.bytes_per_sample, a.raw_days, a.d5m_days, a.d1h_days,
                      a.scrape_interval, a.local_days, a.replicas, a.object_copies, a.aggregate_bytes_factor,
@@ -142,7 +176,12 @@ def main(argv=None) -> int:
     except ValueError as ex:
         print(f"error: {ex}", file=sys.stderr)
         return 2
-    print(json.dumps(e, indent=2) if a.json else report(e))
+    if proj:
+        e["projection"] = proj
+    head = ("" if not proj else f"PROJECTION (planning estimate, not a measurement): {proj['user_series_share_measured']:.0%} of "
+            f"measured series carry user labels, scaled x{proj['user_factor']:,.1f}; other series x{a.other_scale} -> "
+            f"{proj['series']:,.0f} series, {proj['samples_per_second']:,.0f} samples/s\n\n")
+    print(json.dumps(e, indent=2) if a.json else head + report(e))
     return 0
 
 

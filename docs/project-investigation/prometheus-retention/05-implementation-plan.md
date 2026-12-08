@@ -19,7 +19,19 @@ person-days for one engineer who knows the cluster, **for the first environment*
 | **9. Runbooks** | compactor halt, bucket full, restore A/B/C, retention change | 2-3 d | reviewed by a second engineer |
 | **Usage statistics** (precondition: an exact per-request source exists) | usage and cost reports from that source; long-lived usage trends via aggregated recording rules | 2-4 d | a monthly usage report reconciles with the exact source |
 
-**First environment: about 31-59 person-days**, plus 5-6 weeks of pilot elapsed time. **Each further environment:
+**If native retention is enough (page 2.1), the plan is much smaller:**
+
+| Step | Effort |
+|---|---|
+| Measure and confirm causes (incl. B7 remote-write and B8 double scrape) | 1-3 d |
+| Retention `365d` + `retentionSize` ~80% of the volume; confirm the volume's reclaim policy and size | 0.5-1 d |
+| Scheduled volume snapshots (CSI VolumeSnapshot or the storage platform's), restore drill | 2-4 d |
+| Recording rules for the series 12-month dashboards need; dashboards switched to them | 2-4 d |
+| Per-user labels: remove or aggregate (privacy and growth), usage reporting from an exact source | 1-4 d |
+| Stale targets cleaned; alerts on disk use, retention and series growth | 1-2 d |
+| **Total** | **about 8-18 person-days**, with a growth trigger (e.g. projected year > 300 GB, or a second cluster) to move to Thanos |
+
+**Thanos path, first environment: about 31-59 person-days**, plus 5-6 weeks of pilot elapsed time. **Each further environment:
 about 6-12 days** (phases 0, 1, the per-environment parts of 3, 4's drill). **Phase 1 alone fixes "lost on restart"**
 (if A1/A3/A4 is the cause) and can ship in the first week or two.
 
