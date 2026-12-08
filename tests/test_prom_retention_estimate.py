@@ -72,3 +72,30 @@ def test_cli_prints_all_models_and_raw_comparison(capsys):
     for s in ("documented-typical", "planning", "sample-count", "raw only", "versioning", "Local Prometheus"):
         assert s in out
     assert est.main(["--series", "1", "--samples-per-second", "1", "--bytes-per-sample", "1", "--raw-days", "400"]) == 2
+
+
+def test_projection_scales_user_series_by_users_and_the_rest_by_infrastructure():
+    p = est.project(series=15_000, samples_per_second=1_500, user_series=3_000, users_measured=80, users_target=8_000,
+                    other_scale=2.0)
+    assert p["series"] == pytest.approx(12_000 * 2 + 3_000 * 100)
+    assert p["samples_per_second"] == pytest.approx(1_500 * p["series"] / 15_000)
+
+
+def test_projection_without_user_labels_scales_only_infrastructure():
+    p = est.project(15_000, 1_500, 0, 80, 8_000, other_scale=3.0)
+    assert p["series"] == pytest.approx(45_000)
+
+
+@pytest.mark.parametrize("bad", [dict(user_series=20_000), dict(users_measured=0)])
+def test_projection_rejects_bad_inputs(bad):
+    args = dict(series=15_000, samples_per_second=1_500, user_series=3_000, users_measured=80, users_target=8_000)
+    with pytest.raises(ValueError):
+        est.project(**{**args, **bad})
+
+
+def test_cli_projection(capsys):
+    assert est.main(["--series", "15000", "--samples-per-second", "1500", "--bytes-per-sample", "1.3",
+                     "--user-series", "3000", "--users-measured", "80", "--users-target", "8000"]) == 0
+    assert "PROJECTION" in capsys.readouterr().out
+    assert est.main(["--series", "15000", "--samples-per-second", "1500", "--bytes-per-sample", "1.3",
+                     "--users-target", "8000"]) == 2

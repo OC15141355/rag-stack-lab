@@ -18,9 +18,11 @@ findings are folded in.
    values, label collisions, recording-rule name clashes, Pushgateway groups, approximations used as totals, retention
    and replica effects). Phase 0 names the actual one(s). Prometheus totals are approximate (lab: a 10-minute window
    across a restart reported 1,162 requests where 710 were sent); **exact usage needs an exact source**.
-3. **Long-term storage: Thanos on on-prem S3-compatible object storage**, sidecar or receive depending on topology. Of
-   the options researched it is the only open-source one whose per-resolution retention implements the tiers directly:
-   raw 90 days, 5-minute 180 days, 1-hour 365 days (730 after a pilot if affordable).
+3. **Long-term storage depends on size.** If a year of raw data fits on one volume (thousands of series at a 10-15 s
+   scrape are tens of GB a year), **native Prometheus retention** with recording rules and snapshot backups is simplest.
+   For large or fast-growing estates (per-user labels at thousands of users, several clusters, HA): **Thanos on on-prem
+   S3-compatible object storage**, the only open-source option researched whose per-resolution retention implements the
+   tiers directly (raw 90, 5-minute 180, 1-hour 365 days).
 4. **Storage, honestly:** downsampling **adds** storage (Thanos documentation); the tiers are for fast 12-month queries
    and a bounded raw footprint, **not** savings. At 500,000 series and 3 bytes/sample on disk: tiered **1.8-2.7 TB**
    live (vs 1.6 TB for raw kept a year), **2.7-3.7 TB** with backup versioning, limit **3.5-4.8 TB**; ×2 for an HA pair

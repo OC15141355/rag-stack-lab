@@ -18,7 +18,13 @@ licences checked against each project's LICENSE file.
 | F. Cortex | predecessor of Mimir | ◐ | ❌ | high | Apache-2.0 |
 | Raw-only on Thanos | as B, raw kept 365 d, no downsampling | n/a | none | medium | Apache-2.0 |
 
-## 3.2 Recommendation: Thanos; sidecar or receive by topology
+## 3.2 Recommendation: by size (page 2.1); Thanos when native retention is not enough
+
+If a year of raw data fits comfortably on one volume and there is one cluster, **native Prometheus retention** (option A)
+with recording rules and snapshot backups is the simplest correct answer. The rest of this section applies when it does
+not: large or fast-growing series (per-user labels at thousands of users), several clusters, or HA.
+
+### Thanos; sidecar or receive by topology
 
 Of the options researched, **Thanos is the only open-source one whose per-resolution retention implements the
 requested tiers directly**; it keeps Prometheus as it is (scraping, alerting), is Apache-2.0, and all components are
