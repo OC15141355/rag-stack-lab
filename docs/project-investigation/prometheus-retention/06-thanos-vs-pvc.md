@@ -26,9 +26,18 @@ about storage.
 
 ## 6.2 Projected production
 
-Production could not be measured. It serves ~9,000 users. Series carrying per-user labels grow with users (here ×111:
-9,000 ÷ ~81); other series are held at the non-production level (a **floor**: production has at least as many pods and
-models). The share of series carrying user labels is the open measurement (`count({user_name!=""})`), so a range:
+Production could not be measured. It serves ~9,000 users. Series carrying per-user labels grow with users (×111:
+9,000 ÷ ~81). **Measured share of series with per-user labels: ~2-4%** (≈330-640 series). With other series scaled by
+production's infrastructure (×1 to ×5 of non-production; to confirm):
+
+| Production infrastructure vs non-production | Raw per year **with** per-user labels | Raw per year, **labels stripped** |
+|---|---|---|
+| ×1 | ~200-340 GB | ~57 GB |
+| ×3 | ~320-450 GB | ~170 GB |
+| ×5 | ~430-560 GB | ~285 GB |
+
+A small share of series becomes the dominant cost at 9,000 users. Earlier general range (before the share was
+measured):
 
 | Share of series with user labels | Projected series | Samples/s | **Raw, 12 months** | Thanos tiered (planning model, incl. backup versioning) | Bucket limit ×1.3 |
 |---|---|---|---|---|---|
@@ -56,7 +65,13 @@ per-user labels (a privacy fix in its own right) would bring production back tow
 
 ## 6.4 Recommendation
 
-**Propose Thanos**, and say plainly why: not to save storage (it uses more), but because production cannot yet be
+**Decide by the two open answers, not by default:**
+- **Per-user labels stripped, one cluster, no HA requirement:** native Prometheus retention on the existing volume is
+  sufficient for 12 months in production (~57-290 GB/year projected) and far simpler: see page 7 for doing it properly
+  (size cap, *Retain*, snapshots, recording rules, triggers to move later).
+- **Per-user labels kept, or several clusters / HA / object storage available:** Thanos, as below.
+
+The case for Thanos, when it applies: not to save storage (it uses more), but because production cannot yet be
 measured and is projected to grow with ~9,000 users beyond a single volume; because history today depends on one
 replica and one volume whose deletion destroys it; because 12-month dashboards need downsampled data; and because
 several environments need one view.

@@ -17,6 +17,7 @@ Newest first. **Corrections** (an earlier figure or claim was wrong) are marked 
 
 | Date | Page(s) | What |
 |---|---|---|
+| 2026-12-09 | `prometheus-retention/` 07 (new), 06 | native Prometheus retention done properly (sizing, *Retain*, snapshots, recording rules, triggers to move); page 6 projection tightened with the measured per-user share (~2-4% of series → ~0.2-0.56 TB/year with labels, ~57-290 GB stripped); recommendation by condition |
 | 2026-12-08 | `prometheus-retention/` 06 (new) | Thanos vs extending the volume, with the non-production measurement and projected production (~9,000 users) |
 | 2026-12-08 | `prometheus-retention/` 00, 01, 02, 03, 05, return sheet; estimator | architecture **by size** (native retention when a year fits on one volume; Thanos otherwise); override mechanisms B7 (remote-write ingest, e.g. OTel) and B8 (double scrape across jobs); per-user labels as privacy and growth risk; projecting production from a non-production measurement (`--user-series/--users-measured/--users-target`); a smaller plan for the native path |
 | 2026-12-03 | `prometheus-retention/` (separate ticket) | Prometheus history and retention proposal, return sheet, storage estimator |

@@ -56,5 +56,5 @@ findings are folded in.
 ## Pages
 
 1. Current state: measurement and candidate causes · 2. Retention strategy and storage · 3. Long-term storage options ·
-4. Backup and restore · 5. Implementation plan and effort · [6. Why Thanos, weighed against the volume](06-thanos-vs-pvc.md) ·
+4. Backup and restore · 5. Implementation plan and effort · [6. Why Thanos, weighed against the volume](06-thanos-vs-pvc.md) · [7. Native Prometheus retention done properly](07-native-prometheus-option.md) ·
 [Return sheet](return-template.md)
