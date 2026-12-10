@@ -34,6 +34,13 @@ findings are folded in.
    pilot. Phase 1 (persistent volume, retention limits, scraping and panel fixes) stops the loss within the first
    week or two.
 
+## Update 2026-12-10 (answers received)
+
+Per-user labels stay for business insights (smallest set of metrics); an S3 tenancy is available; Bifrost will later
+carry per-user usage. Proposal: **(1)** Prometheus done properly now (page 7: 365-day retention with a size cap,
+*Retain*, snapshots, recording rules, external labels); **(2)** Thanos on the S3 tenancy next (pages 2-5); **(3)** retire
+the per-user labels once Bifrost carries per-user usage. Cross-ticket summary: `../EXECUTIVE-SUMMARY.md`.
+
 ## Acceptance criteria
 
 | AC | Where | Status |

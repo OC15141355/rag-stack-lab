@@ -65,7 +65,16 @@ per-user labels (a privacy fix in its own right) would bring production back tow
 
 ## 6.4 Recommendation
 
-**Decide by the two open answers, not by default:**
+**Answers received (2026-12-10):** the per-user labels are required for business insights today (kept on the smallest
+set of metrics); an **S3 tenancy is now available**; Bifrost will later capture per-user usage, so those insights can
+move there. Audit logs with user identifiers go to the audit team and are not stored.
+
+**So, in three steps:** (1) Prometheus done properly now (page 7); (2) **Thanos on the S3 tenancy as the next step**:
+with the labels staying, production is projected at ~0.2-0.56 TB/year, too close to one 500 GiB volume, and the main
+prerequisite (object storage) now exists; (3) once Bifrost carries per-user usage, retire the per-user labels, which
+brings production back to ~57-290 GB/year.
+
+The general rule this follows:
 - **Per-user labels stripped, one cluster, no HA requirement:** native Prometheus retention on the existing volume is
   sufficient for 12 months in production (~57-290 GB/year projected) and far simpler: see page 7 for doing it properly
   (size cap, *Retain*, snapshots, recording rules, triggers to move later).
