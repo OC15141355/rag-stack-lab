@@ -17,6 +17,7 @@ Newest first. **Corrections** (an earlier figure or claim was wrong) are marked 
 
 | Date | Page(s) | What |
 |---|---|---|
+| 2026-12-10 | prereading 30 OpenShell (new) | what it is, fit with Bifrost/NIM/Keycloak/Vault, maturity (0.1.x, weekly breaking releases), air-gap fit, evaluation checklist |
 | 2026-12-10 | `EXECUTIVE-SUMMARY.md` (new); `prometheus-retention/` 00, 06, 07 | one-page summary and proposal across both tickets, with Bifrost from the client's side; Prometheus answers folded in (labels stay for now, S3 tenancy available, Bifrost to carry per-user usage): Prometheus done properly now → Thanos on S3 next → retire per-user labels |
 | 2026-12-09 | `prometheus-retention/` 07 (new), 06 | native Prometheus retention done properly (sizing, *Retain*, snapshots, recording rules, triggers to move); page 6 projection tightened with the measured per-user share (~2-4% of series → ~0.2-0.56 TB/year with labels, ~57-290 GB stripped); recommendation by condition |
 | 2026-12-08 | `prometheus-retention/` 06 (new) | Thanos vs extending the volume, with the non-production measurement and projected production (~9,000 users) |
