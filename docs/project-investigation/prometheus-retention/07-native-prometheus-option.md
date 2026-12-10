@@ -6,6 +6,9 @@
 configuration, backup, dashboards, and the triggers for moving to Thanos or VictoriaMetrics later. Evidence: the
 non-production measurement and projection on page 6, and the research note.
 
+> **Status (2026-12-10):** step 1 of the proposal. With the per-user labels required for now and an S3 tenancy
+> available, this page is the immediate fix and the base that Thanos (step 2) is added to, not the final state.
+
 ## 7.1 When it is the right choice
 
 All of these hold:
